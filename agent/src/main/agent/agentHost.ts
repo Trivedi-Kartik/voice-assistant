@@ -2,6 +2,7 @@ import fs from "node:fs";
 import type { BrowserWindow } from "electron";
 import type { AgentActionWire, AgentExpectationWire, ClientMessage, ServerMessage } from "../../shared/protocol.js";
 import { SKILLS, skillErrorMessage, type AgentActionResult } from "./skills.js";
+import { clearOverwrite } from "./fileWrite.js";
 import { observe, observeUi, runUiAction } from "./desktop.js";
 import { resolveUserPath } from "./paths.js";
 import { isRiskyShortcut, isSystemPermissionDialog, isTerminalWindow } from "./guards.js";
@@ -24,7 +25,7 @@ let activeTaskId: string | null = null;
 let panelVisible = false;
 let currentGoal = "";
 
-async function act(a: AgentActionWire): Promise<AgentActionResult> {
+async function act(a: AgentActionWire, taskId: string): Promise<AgentActionResult> {
   if ((a.name === "type_text" || a.name === "set_text") && SECRET_FIELD.test(String(a.args.element ?? ""))) {
     return { ok: false, message: "I won't type into password or payment fields — please do that yourself." };
   }
@@ -58,10 +59,13 @@ async function act(a: AgentActionWire): Promise<AgentActionResult> {
   }
   const skill = SKILLS[a.name];
   try {
-    if (skill) return await skill(a);
-    if (a.name.startsWith("web_")) return await webAction(a);
+    if (skill) {
+      // Per request, from the server's handshake: only a server that saw `write_preview` in our client_hello sets it.
+      return await skill(a, taskId, { writePreview: a.writePreview === true });
+    }
+    if (a.name.startsWith("web_")) return await webAction(a, taskId);
     if (UI_ACTIONS.has(a.name)) return await runUiAction(a);
-    if (a.name === "observe") return await observeUi();
+    if (a.name === "observe") return await observeUi("", a.confirmed === true);
     return { ok: false, message: `Unknown action "${a.name}".` };
   } catch (err) {
     return { ok: false, message: skillErrorMessage(err) };
@@ -98,7 +102,7 @@ export async function handleAgentRequest(msg: Extract<ServerMessage, { type: "ag
   let result: unknown;
   if (msg.kind === "observe") result = await observe();
   else if (msg.kind === "verify") result = await verify(msg.expect ?? {});
-  else if (msg.action) result = await act(msg.action);
+  else if (msg.action) result = await act(msg.action, msg.taskId);
   else result = { ok: false, message: "No action given." };
   send({ type: "agent_response", taskId: msg.taskId, requestId: msg.requestId, result });
 }
@@ -114,6 +118,7 @@ export function handleAgentStatus(msg: Extract<ServerMessage, { type: "agent_sta
   };
   switch (msg.state) {
     case "started":
+      clearOverwrite();
       activeTaskId = msg.taskId;
       currentGoal = msg.goal ?? "";
       show();
@@ -129,6 +134,7 @@ export function handleAgentStatus(msg: Extract<ServerMessage, { type: "agent_sta
       hide();
       return;
     case "ended":
+      clearOverwrite();
       activeTaskId = null;
       hide();
       return;
@@ -137,6 +143,7 @@ export function handleAgentStatus(msg: Extract<ServerMessage, { type: "agent_sta
 
 // Stop button / hotkey while the panel is up.
 export function cancelActiveAgentTask(send: Send, win?: BrowserWindow): boolean {
+  clearOverwrite();
   if (!activeTaskId) return false;
   send({ type: "agent_cancel", taskId: activeTaskId });
   activeTaskId = null;
@@ -147,6 +154,7 @@ export function cancelActiveAgentTask(send: Send, win?: BrowserWindow): boolean 
 
 // Connection lost: the server-side task is gone too.
 export function resetAgentTask(win: BrowserWindow): void {
+  clearOverwrite();
   activeTaskId = null;
   if (panelVisible) win.webContents.send("conversation:automationStop", {});
   panelVisible = false;

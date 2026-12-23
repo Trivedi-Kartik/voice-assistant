@@ -5,7 +5,7 @@ import path from "node:path";
 // in dev (__dirname is dist/main/tray, three levels below agent/, not two)
 // and pointed nowhere at all in a packaged build (build/ was never bundled
 // as a runtime resource — see electron-builder.yml's new extraResources).
-function iconPath(): string {
+export function iconPath(): string {
   return app.isPackaged
     ? path.join(process.resourcesPath, "icon.png")
     : path.join(__dirname, "../../../build/icon.png");

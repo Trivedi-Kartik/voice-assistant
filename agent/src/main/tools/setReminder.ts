@@ -16,7 +16,14 @@ export const setReminderTool: ToolDefinition<{ text: string; delayMinutes: numbe
   permissions: [],
   parseArgs: (raw) => argsSchema.parse(raw),
   async execute({ text, delayMinutes }) {
-    addReminder(text, Date.now() + delayMinutes * 60_000);
-    return { ok: true, message: `I'll remind you to ${text} in ${delayMinutes} minute${delayMinutes === 1 ? "" : "s"}.` };
+    try {
+      if (addReminder(text, Date.now() + delayMinutes * 60_000)) {
+        return { ok: true, message: `I'll remind you to ${text} in ${delayMinutes} minute${delayMinutes === 1 ? "" : "s"}.`,
+          data: { reminderVerified: true } };
+      }
+    } catch {
+      // A write can succeed before readback fails. Let the user check before retrying.
+    }
+    return { ok: false, message: "I couldn't confirm the reminder was saved. Please check before trying again." };
   },
 };

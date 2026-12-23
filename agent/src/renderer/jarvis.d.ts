@@ -20,20 +20,44 @@ export interface JarvisApi {
     stop(): void;
   };
   voice: {
+    status(language: string): Promise<import("../shared/voiceStatus").VoiceStatus>;
+    onStatusChanged(cb: () => void): () => void;
     // base64 WAV from the local natural voice, or null when it isn't available for this language/yet.
     synthesize(text: string, language: string): Promise<string | null>;
+    beginStop(): Promise<number | null>;
+    acceptStop(id: number, samples: Float32Array, rate: number): Promise<boolean | null>;
+    endStop(id: number): void;
   };
   consent: {
     hasConsented(): Promise<boolean>;
     record(): Promise<void>;
   };
   auth: {
+    getMemories(after?: string): Promise<import("../shared/memories").MemoryPage>;
+    getActivity(): Promise<import("../shared/activity").ActivityItem[]>;
+    forgetMemory(id: string): Promise<boolean>;
+    getUsage(): Promise<import("../shared/dailyUsage").DailyUsage>;
     getSession(): Promise<{ loggedIn: boolean; language: string }>;
     signup(email: string, password: string): Promise<{ loggedIn: boolean }>;
     login(email: string, password: string): Promise<{ loggedIn: boolean }>;
     logout(): Promise<void>;
     setGroqKey(apiKey: string): Promise<void>;
     onSessionChanged(cb: (payload: { loggedIn: boolean }) => void): void;
+  };
+  chromeControl: {
+    get(): Promise<boolean>;
+    set(on: boolean): Promise<{ ok: boolean; message: string; enabled: boolean }>;
+  };
+  inputPermission: {
+    request(): Promise<{ ok: boolean; message: string }>;
+  };
+  screenPermission: {
+    get(): Promise<boolean>;
+    set(on: boolean): Promise<boolean>;
+  };
+  pcAgent: {
+    get(): Promise<boolean>;
+    set(on: boolean): Promise<boolean>;
   };
   planner: {
     get(): Promise<{ providers: { id: string; label: string }[]; current: { provider: string; model: string } | null }>;

@@ -24,6 +24,8 @@ import { neuralVoice } from "./voice/neuralVoice.js";
 import { handleAgentRequest, handleAgentStatus, resetAgentTask } from "./agent/agentHost.js";
 import { closeBrowser } from "./agent/browser/browser.js";
 import { stopPortal } from "./agent/a11y/portal.js";
+import { clientFeatures } from "./agent/pcAgentBeta.js";
+import { isPcAgentBetaOn, isScreenPermissionOn } from "./agent/pcAgentBetaStore.js";
 import type { ServerMessage } from "../shared/protocol.js";
 
 let win: BrowserWindow;
@@ -33,8 +35,8 @@ function handleServerMessage(msg: ServerMessage): void {
   switch (msg.type) {
     case "auth_ok":
       // Tell the server this build can play natural-voice audio (older builds never send this).
-      // "pc_agent": this build can run Karvix 2 PC tasks (server then offers pc_task instead of the old automation).
-      connection.send({ type: "client_hello", features: ["assistant_audio", "pc_agent"] });
+      // "pc_agent" only when the user switched on the Karvix 2 beta in Settings (server then also offers pc_task).
+      connection.send({ type: "client_hello", features: clientFeatures(isPcAgentBetaOn(), isScreenPermissionOn()) });
       return;
     case "transcript":
       win.webContents.send("conversation:transcript", msg.text);
@@ -106,8 +108,10 @@ app.whenReady().then(async () => {
   applyContentSecurityPolicy(!app.isPackaged);
   win = createMainWindow();
   startReminderScheduler();
-  // Natural local voice: downloads the model once in the background, then starts; system voice until then.
-  neuralVoice.start();
+  // Notify without exposing native errors, paths or model data.
+  neuralVoice.start(() => {
+    if (!win.isDestroyed()) win.webContents.send("voice:statusChanged");
+  });
 
   registerIpcHandlers({
     win,

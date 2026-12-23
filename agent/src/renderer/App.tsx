@@ -2,22 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { useAppStore } from "./state/store";
 import { MicCapture, isMicPermissionGranted } from "./audio/micCapture";
 import { createTtsEngine } from "./audio/ttsPlayback";
-import { SpeechQueue } from "./audio/speechQueue";
+import { voiceUnavailable } from "./i18n/voiceCopy";
 import { SilenceDetector } from "./audio/silenceDetector";
+import { SpokenStop } from "./audio/spokenStop";
 import { ConsentScreen } from "./components/ConsentScreen";
 import { LoginScreen } from "./components/LoginScreen";
 import { StatusIndicator } from "./components/StatusIndicator";
-import { ConversationView } from "./components/ConversationView";
-import { PortalGrid } from "./components/PortalGrid";
+import { VoiceHome } from "./components/VoiceHome";
+import { stopVoicePreview } from "./components/VoicePreview";
+import { KarvixMark } from "./components/KarvixMark";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { HelpPanel } from "./components/HelpPanel";
+import { ActivityPanel } from "./components/ActivityPanel";
+import { activityCopy } from "./i18n/activityCopy";
 import { AutomationPanel, type AutomationStepView } from "./components/AutomationPanel";
-import { VoiceOrb } from "./components/VoiceOrb";
-import { BotMascot } from "./components/BotMascot";
-import { MicButton } from "./components/MicButton";
-import { Particles } from "./components/Particles";
 import { useDictionary } from "./i18n";
-import type { MicState } from "./state/store";
 
 // Hard guard against continuous mode quietly becoming always-on listening:
 // if the mic sits in a silence-resumed "listening" state this long with
@@ -29,10 +28,11 @@ const SESSION_INACTIVITY_TIMEOUT_MS = 30_000;
 
 export function App() {
   const t = useDictionary();
-  const ORB_LABELS: Record<MicState, string> = t.orbLabels;
   const [consented, setConsented] = useState<boolean | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showActivity, setShowActivity] = useState(false);
+  const activityTitle = useAppStore(s => activityCopy(s.language).title);
   const [micPermissionWarning, setMicPermissionWarning] = useState(false);
   const [automationActive, setAutomationActive] = useState(false);
   const [automationGoal, setAutomationGoal] = useState("");
@@ -60,9 +60,9 @@ export function App() {
 
   const micCapture = useRef(new MicCapture());
   const ttsEngine = useRef(createTtsEngine());
-  // Natural server voice (Google), falling back to the local engine per chunk.
-  const speechQueue = useRef(new SpeechQueue(ttsEngine.current));
   const silenceDetector = useRef(new SilenceDetector());
+  const spokenStop = useRef(new SpokenStop());
+  const replyGeneration = useRef(0);
   // Whether a session is currently in flight — guards the race where the
   // user (or a connection/error event) ends the session while a reply is
   // still being spoken, so that callback doesn't resume listening into a
@@ -93,6 +93,8 @@ export function App() {
   // pressed again mid-task. Every session is continuous; there is no
   // single-shot mode.
   async function startListening() {
+    const generation = sessionGeneration.current;
+    stopVoicePreview();
     setMicState("listening");
     window.jarvis.conversation.setActive(true);
     try {
@@ -109,7 +111,7 @@ export function App() {
       return;
     }
 
-    if (!sessionActive.current) return; // permission was denied above
+    if (!sessionActive.current || generation !== sessionGeneration.current) return;
 
     const stream = micCapture.current.getStream();
     if (stream) {
@@ -118,30 +120,19 @@ export function App() {
     armSessionInactivityTimer();
   }
 
-  // The one way a session ever ends — same meaning everywhere it's called
-  // (hotkey press mid-session, connection lost, a turn errored out, mic
-  // permission denied): stop everything and go fully idle. No separate
-  // "pause" vs "end" distinction. Safe to call even when nothing is
-  // currently active — every sub-call here is already a no-op in that case
-  // (MicCapture.stop() checks its own recorder state; SpeechSynthesis
-  // cancel()/spd-say -C are no-ops with nothing playing).
-  //
-  // Real gap this used to have (Phase 1 slice 4): every sub-call below is
-  // purely client-side. If the server was already mid-tool-loop (micState
-  // "thinking" — recording already stopped, so micCapture.stop() is a no-op),
-  // pressing stop here never told it anything, so it kept running the whole
-  // turn anyway and its eventual reply/tool call still landed. cancelTask()
-  // fixes that — see server/src/toolLoop.ts's cooperative cancellation.
+  // End the session without submitting a partial utterance. Also send task_cancel
+  // to drop audio already buffered by the server and cancel any in-flight work.
   function endSession() {
     if (sessionInactivityTimer.current !== null) {
       clearTimeout(sessionInactivityTimer.current);
       sessionInactivityTimer.current = null;
     }
     sessionActive.current = false;
+    spokenStop.current.stop();
     silenceDetector.current.stop();
-    micCapture.current.stop();
+    micCapture.current.discard();
     ttsEngine.current.stop();
-    speechQueue.current.stop();
+    if (automationActiveRef.current) window.jarvis.conversation.cancelAutomation();
     window.jarvis.conversation.cancelTask();
     setMicState("idle");
     setCurrentStepLabel(undefined);
@@ -159,13 +150,14 @@ export function App() {
     // always means "stop the automation," same "one control, one meaning"
     // precedent as endSession() below.
     if (automationActiveRef.current) {
-      window.jarvis.conversation.cancelAutomation();
+      endSession();
       return;
     }
 
     const current = useAppStore.getState().micState;
 
     if (current === "idle") {
+      if (useAppStore.getState().lastError?.code === "voice_unavailable") setError(null);
       sessionActive.current = true;
       sessionGeneration.current += 1;
       startListening();
@@ -187,6 +179,7 @@ export function App() {
     isMicPermissionGranted().then((granted) => setMicPermissionWarning(!granted));
 
     window.jarvis.auth.onSessionChanged((s) => {
+      setShowActivity(false);
       setLoggedIn(s.loggedIn);
       if (!s.loggedIn) {
         // Logout mid-session used to leave the recorder running and the old transcript on screen.
@@ -222,26 +215,27 @@ export function App() {
       }
     });
 
-    window.jarvis.conversation.onAssistantAudio((chunk) => speechQueue.current.push(chunk));
-
-    window.jarvis.conversation.onAssistantText((text, audioFollows, replyId) => {
+    // Ignore optional server audio. Replies always use the installed local voice.
+    window.jarvis.conversation.onAssistantText((text) => {
       pushTurn({ role: "assistant", text });
       setCurrentStepLabel(undefined);
       // A reply that was already in flight when the user pressed stop is still shown, but not spoken
       // (and doesn't flip the orb to "speaking" after the user ended the session).
       if (!sessionActive.current) {
-        if (replyId) speechQueue.current.discard(replyId);
         setMicState("idle");
         window.jarvis.conversation.setActive(false);
         return;
       }
       setMicState("speaking");
       const generation = sessionGeneration.current;
+      const reply = ++replyGeneration.current;
       const language = useAppStore.getState().language;
-      const playback =
-        audioFollows && replyId ? speechQueue.current.speak(text, language, replyId) : ttsEngine.current.speak(text, language);
+      spokenStop.current.stop();
+      if (language === "en" && !/\bstop\b/i.test(text)) void spokenStop.current.listen(endSession);
+      const playback = ttsEngine.current.speak(text, language);
       playback.then(() => {
-        if (generation !== sessionGeneration.current) return; // belongs to a session that has since ended
+        if (generation !== sessionGeneration.current || reply !== replyGeneration.current) return;
+        spokenStop.current.stop();
         // Guards the race where the user manually ended the session (or it
         // was ended by a connection/error event) while this reply was still
         // being spoken — without this check, this callback would resume
@@ -252,6 +246,11 @@ export function App() {
         }
         setMicState("idle");
         window.jarvis.conversation.setActive(false);
+      }).catch(() => {
+        if (sessionActive.current && generation === sessionGeneration.current && reply === replyGeneration.current) {
+          setError({ code: "voice_unavailable", message: voiceUnavailable(language) });
+          endSession();
+        }
       });
     });
 
@@ -284,63 +283,43 @@ export function App() {
     });
 
     window.jarvis.hotkey.onPress(toggleMic);
+    const stopCapture = spokenStop.current;
+    return () => stopCapture.stop();
     // Registered once on mount — main process is the single source of truth for
     // these events for the lifetime of the window.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Rendered behind every screen (loading/consent/login/main), not just the
-  // main shell — the ambient backdrop is part of the app's identity, not
-  // something that only shows up once you're logged in.
-  const aurora = (
-    <div className="aurora">
-      <Particles />
-    </div>
-  );
-
   if (consented === null || loggedIn === null) {
-    return (
-      <>
-        {aurora}
-        <div className="app-loading">{t.app.loading}</div>
-      </>
-    );
+    return <div className="app-loading" role="status"><KarvixMark />{t.app.loading}</div>;
   }
 
   if (!consented) {
-    return (
-      <>
-        {aurora}
-        <ConsentScreen onAccept={() => setConsented(true)} />
-      </>
-    );
+    return <ConsentScreen onAccept={() => setConsented(true)} />;
   }
 
   if (!loggedIn) {
-    return (
-      <>
-        {aurora}
-        <LoginScreen />
-      </>
-    );
+    return <LoginScreen />;
   }
 
   return (
     <>
-      {aurora}
-      <div className="app-shell">
+      <div className="app-shell workspace">
         <header>
-          <div className="wordmark">Karvix</div>
+          <div className="brand"><KarvixMark />Karvix</div>
           <StatusIndicator
             connectionStatus={connectionStatus}
             onRetry={() => window.jarvis.connection.retryNow()}
           />
           <div className="header-links">
-            <button className="link-button" onClick={() => setShowHelp(true)}>
-              {t.app.whatCanIAsk}
+            <button type="button" aria-label={activityTitle} title={activityTitle} onClick={() => setShowActivity(true)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
             </button>
-            <button className="link-button" onClick={() => setShowSettings(true)}>
-              {t.app.settingsLink}
+            <button type="button" aria-label={t.app.whatCanIAsk} title={t.app.whatCanIAsk} onClick={() => setShowHelp(true)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2c-1.3 1-2 1.2-2 2.8M12 17h.01"/></svg>
+            </button>
+            <button type="button" aria-label={t.app.settingsLink} title={t.app.settingsLink} onClick={() => setShowSettings(true)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>
             </button>
           </div>
         </header>
@@ -356,28 +335,16 @@ export function App() {
 
         {lastError && <div className="error-banner">{lastError.message}</div>}
 
-        <div className="orb-stage">
-          <div className="orb-click-wrap">
-            <VoiceOrb state={micState} />
-            <MicButton micState={micState} onClick={toggleMic} />
-            <BotMascot />
-          </div>
-          <div className={`orb-label${micState !== "idle" ? " active" : ""}`}>
-            <span className="dot" />
-            <span>{micState === "thinking" && currentStepLabel ? currentStepLabel : ORB_LABELS[micState]}</span>
-          </div>
-          {micState !== "idle" && <p className="hint">{t.app.continuousSessionHint}</p>}
-        </div>
-
-        {turns.length === 0 ? <PortalGrid /> : <ConversationView turns={turns} />}
+        <VoiceHome micState={micState} turns={turns} stepLabel={currentStepLabel} onToggle={toggleMic} />
 
         {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} />}
         {showHelp && <HelpPanel onClose={() => setShowHelp(false)} />}
+        {showActivity && <ActivityPanel onClose={() => setShowActivity(false)} />}
         {automationActive && (
           <AutomationPanel
             goal={automationGoal}
             steps={automationSteps}
-            onStop={() => window.jarvis.conversation.cancelAutomation()}
+            onStop={endSession}
           />
         )}
       </div>

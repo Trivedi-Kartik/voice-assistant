@@ -2,6 +2,7 @@ import type { BrowserWindow } from "electron";
 import type { ClientMessage, ServerMessage, AutomationAction } from "../../shared/protocol.js";
 import { captureScreenshotDataUri } from "../tools/computerUse/screenshotStep.js";
 import { performAction } from "../tools/computerUse/inputSim.js";
+import { isScreenPermissionOn } from "../agent/pcAgentBetaStore.js";
 
 // One in-flight computer-use task at a time — same single-Session-per-connection
 // assumption as the rest of this client. Tracked here (not in the renderer
@@ -54,9 +55,11 @@ function scaleAction(action: AutomationAction, scale: number): AutomationAction 
 async function captureOrBail(taskId: string, send: (msg: ClientMessage) => void, win: BrowserWindow): Promise<string | null> {
   try {
     const { dataUri, scale } = await captureScreenshotDataUri();
+    if (taskId !== activeTaskId) return null;
     currentScale = scale;
     return dataUri;
   } catch (err) {
+    if (taskId !== activeTaskId) return null;
     console.error("[automation] screenshot capture failed", err);
     send({ type: "automation_cancel", taskId });
     activeTaskId = null;
@@ -84,6 +87,11 @@ export async function handleAutomationServerMessage(
 
   if (msg.type === "automation_action") {
     if (msg.taskId !== activeTaskId) return true; // stale/unknown task — ignore
+    // An action planned against the previous frame may arrive after revocation.
+    if (!isScreenPermissionOn()) {
+      requestCancelActiveAutomation(send, win);
+      return true;
+    }
     const result = await performAction(scaleAction(msg.action, currentScale));
     if (msg.taskId !== activeTaskId) return true; // cancelled/reset while the action ran — don't continue the loop
     win.webContents.send("conversation:automationStep", { action: msg.action, ok: result.ok, message: result.message });

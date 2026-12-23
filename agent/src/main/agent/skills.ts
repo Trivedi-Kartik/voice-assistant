@@ -1,3 +1,4 @@
+import { writeDocument } from "./fileWrite.js";
 import { clipboard, shell } from "electron";
 import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -7,6 +8,7 @@ import { displayPath, resolveUserPath, PathError } from "./paths.js";
 import { changeSetting } from "./settings.js";
 import { setAgentWindowHint } from "./ui.js";
 import { isExecutablePath } from "./guards.js";
+import { currentChromeState, launchChromeReadable, restartChromeReadable } from "./chromeSession.js";
 import { screenClick, screenLook } from "./screen.js";
 import type { AgentActionWire } from "../../shared/protocol.js";
 
@@ -16,7 +18,7 @@ export interface AgentActionResult {
   data?: unknown;
   // Fresh state of the screen after the action (windows / UI elements) — shown to the planner.
   observation?: { platform?: string; activeWindow?: { title: string; app?: string }; windows?: { title: string; app?: string }[]; elements?: string; notes?: string[] };
-  needsConfirmation?: { prompt: string; kind?: "delete" | "overwrite" | "click" | "screen" | "clipboard" | "shortcut"; target?: string };
+  needsConfirmation?: { prompt: string; kind?: "delete" | "overwrite" | "click" | "screen" | "clipboard" | "shortcut" | "restart_browser" | "create" | "append"; target?: string; preview?: { bytes: number; excerpt: string; existingBytes?: number } };
 }
 
 const MAX_READ_BYTES = 200 * 1024;
@@ -25,7 +27,7 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 // Deterministic skills (plan §3, route A). Every handler validates its own inputs; paths go through
 // resolveUserPath (home-only, no hidden files). Destructive operations re-check confirmation HERE too,
 // so even a buggy/compromised server can't delete or overwrite without the user's yes.
-export const SKILLS: Record<string, (a: AgentActionWire) => Promise<AgentActionResult>> = {
+export const SKILLS: Record<string, (a: AgentActionWire, taskId?: string, opts?: { writePreview?: boolean }) => Promise<AgentActionResult>> = {
   async file_read(a) {
     const p = resolveUserPath(str(a.args.path));
     const stat = await fs.stat(p);
@@ -35,37 +37,19 @@ export const SKILLS: Record<string, (a: AgentActionWire) => Promise<AgentActionR
     return { ok: true, message: `Read ${displayPath(p)} (${content.length} characters).`, data: { content } };
   },
 
-  async file_write(a) {
-    const p = resolveUserPath(str(a.args.path));
-    const content = str(a.args.content);
-    const mode = str(a.args.mode) || "create";
-    // Whitelist the mode: any other string used to fall through to a silent overwrite of an existing file.
-    if (mode !== "create" && mode !== "append" && mode !== "overwrite") return { ok: false, message: `Unknown write mode "${mode}" (use create, append or overwrite).` };
-    if (isExecutablePath(p)) return { ok: false, message: "I don't create programs or scripts. Pick a document type like .txt." };
-    const exists = existsSync(p);
-    if (exists && (await fs.stat(p)).isDirectory()) return { ok: false, message: `${displayPath(p)} is a folder.` };
-    await fs.mkdir(path.dirname(p), { recursive: true });
-    if (mode === "append") {
-      // Start the new text on its own line when the file doesn't already end with one.
-      let prefix = "";
-      if (exists) {
-        const current = await fs.readFile(p, "utf8");
-        if (current.length > 0 && !current.endsWith("\n")) prefix = "\n";
-      }
-      await fs.appendFile(p, prefix + content, "utf8");
-      return { ok: true, message: `Added text to ${displayPath(p)}.` };
-    }
-    if (mode === "create" && exists) return { ok: false, message: `${displayPath(p)} already exists — use append, or overwrite to replace it.` };
-    if (mode === "overwrite" && exists && !a.confirmed) {
-      return { ok: false, message: "Needs confirmation.", needsConfirmation: { prompt: `Replace everything in ${displayPath(p)}? Say yes to confirm.`, kind: "overwrite", target: displayPath(p) } };
-    }
-    await fs.writeFile(p, content, "utf8");
-    return { ok: true, message: `${exists ? "Replaced" : "Created"} ${displayPath(p)}.` };
-  },
+  file_write: writeDocument,
 
   async file_list(a) {
     const p = resolveUserPath(str(a.args.path) || "~");
     const entries = await fs.readdir(p, { withFileTypes: true });
+    const caseOf = str(a.args.caseOf);
+    if (caseOf) {
+      const matches = /^[a-z0-9][a-z0-9_-]{0,79}\.txt$/i.test(caseOf)
+        ? entries.filter(entry => entry.name.toLowerCase() === caseOf.toLowerCase())
+        : [];
+      const match = matches.length === 1 && matches[0].isFile() && matches[0].name !== caseOf ? matches[0].name : undefined;
+      return { ok: true, message: "Checked the document's exact spelling.", data: match ? { caseMatch: match } : {} };
+    }
     const visible = entries.filter((e) => !e.name.startsWith(".")).slice(0, 300);
     const list = visible.map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
     return { ok: true, message: `${displayPath(p)} has ${list.length} item(s).`, data: { entries: list } };
@@ -124,6 +108,24 @@ export const SKILLS: Record<string, (a: AgentActionWire) => Promise<AgentActionR
 
   // Reuse the existing, already-hardened tools (app whitelist/registry, http(s)-only URLs).
   async open_app(a) {
+    // Linux Chrome: the bot can only read and operate it when it was started with accessibility on. Not running -> start it
+    // that way; running but unreadable -> ask first (a restart can lose unsaved work), then close and reopen with the tabs.
+    if (process.platform === "linux" && /^(google[- ]?chrome|chrome)$/i.test(str(a.args.app).trim())) {
+      const state = await currentChromeState();
+      if (state === "needs_restart") {
+        if (!a.confirmed) {
+          return { ok: false, message: "Needs confirmation.", needsConfirmation: { prompt: "Chrome needs a restart so I can control it. I'll close it and reopen it with your tabs. Save anything unsaved first. Say yes to confirm.", kind: "restart_browser", target: "Chrome" } };
+        }
+        const restarted = await restartChromeReadable();
+        if (restarted) setAgentWindowHint("Chrome");
+        return restarted ? { ok: true, message: "Restarted Chrome so I can control it." } : { ok: false, message: "Chrome didn't close in time, so I left it as it was." };
+      }
+      if (state === "not_running") {
+        launchChromeReadable();
+        setAgentWindowHint("Chrome");
+        return { ok: true, message: "Opened Chrome." };
+      }
+    }
     const r = await dispatchToolCall("open_app", { app: str(a.args.app) });
     if (r.ok) setAgentWindowHint(str(a.args.app));
     return r;
@@ -135,11 +137,11 @@ export const SKILLS: Record<string, (a: AgentActionWire) => Promise<AgentActionR
   async clipboard_read(a) {
     // The clipboard often holds passwords or private text. Same rule as the original read_clipboard tool: ask first.
     if (!a.confirmed) return { ok: false, message: "Needs confirmation.", needsConfirmation: { prompt: "Read what's on your clipboard? Say yes to confirm.", kind: "clipboard", target: "clipboard" } };
-    const text = clipboard.readText();
+    const text = await clipboard.readText();
     return { ok: true, message: text ? `Clipboard has ${text.length} characters.` : "The clipboard is empty.", data: { text: text.slice(0, 20_000) } };
   },
   async clipboard_write(a) {
-    clipboard.writeText(str(a.args.text));
+    await clipboard.writeText(str(a.args.text));
     return { ok: true, message: "Copied to the clipboard." };
   },
 

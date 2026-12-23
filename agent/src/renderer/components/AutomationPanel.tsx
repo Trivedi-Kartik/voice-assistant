@@ -1,4 +1,6 @@
 import { useDictionary } from "../i18n";
+import { KarvixMark } from "./KarvixMark";
+import { PanelDialog } from "./PanelDialog";
 
 export interface AutomationStepView {
   description: string;
@@ -16,8 +18,9 @@ export function AutomationPanel({ goal, steps, onStop }: { goal: string; steps: 
   const t = useDictionary();
 
   return (
-    <div className="settings-panel automation-panel">
+    <PanelDialog className="settings-panel automation-panel" title={t.automation.heading}>
       <div className="help-hero">
+        <KarvixMark />
         <h2 className="wordmark">{t.automation.heading}</h2>
         <p className="hint">{goal}</p>
       </div>
@@ -37,6 +40,6 @@ export function AutomationPanel({ goal, steps, onStop }: { goal: string; steps: 
       <button className="cta" onClick={onStop}>
         {t.automation.stop}
       </button>
-    </div>
+    </PanelDialog>
   );
 }

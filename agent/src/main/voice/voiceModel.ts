@@ -87,9 +87,8 @@ function getFollowingRedirects(url: string, headers: Record<string, string>, red
   });
 }
 
-async function downloadResumable(url: string, dest: string): Promise<void> {
-  const MAX_ATTEMPTS = 40;
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+export async function downloadResumable(url: string, dest: string, maxAttempts = 40): Promise<void> {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const have = fs.existsSync(dest) ? fs.statSync(dest).size : 0;
     try {
       const res = await getFollowingRedirects(url, have > 0 ? { Range: `bytes=${have}-` } : {});
@@ -116,7 +115,7 @@ async function downloadResumable(url: string, dest: string): Promise<void> {
   throw new Error("voice_download_failed");
 }
 
-function sha256File(file: string): Promise<string> {
+export function sha256File(file: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const h = createHash("sha256");
     fs.createReadStream(file)

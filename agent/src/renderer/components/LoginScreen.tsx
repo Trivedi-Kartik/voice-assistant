@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { VoiceOrb } from "./VoiceOrb";
+import { Landscape } from "./Landscape";
+import { KarvixMark } from "./KarvixMark";
+import { signupSubtitle } from "../i18n/voiceCopy";
+import { useAppStore } from "../state/store";
 import { useDictionary } from "../i18n";
 
 // Renderer never calls the auth API or holds tokens directly — it sends
@@ -12,6 +15,14 @@ export function LoginScreen() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const t = useDictionary();
+  const language = useAppStore(s => s.language);
+
+  function chooseMode(next: "login" | "signup") {
+    if (mode === next || submitting) return;
+    setPassword("");
+    setError(null);
+    setMode(next);
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -24,7 +35,7 @@ export function LoginScreen() {
         await window.jarvis.auth.signup(email, password);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.login.genericError);
+      setError(friendlyAuthError(err, t.login));
     } finally {
       setSubmitting(false);
     }
@@ -32,16 +43,16 @@ export function LoginScreen() {
 
   return (
     <div className="login-screen">
+      <Landscape />
       <div className="glass auth-card">
-        <VoiceOrb state="idle" variant="small" />
-        <div className="wordmark">Karvix</div>
-        <p className="subtitle">{t.login.subtitle}</p>
+        <h1 className="wordmark"><KarvixMark />Karvix</h1>
+        <p className="subtitle">{mode === "login" ? t.login.subtitle : signupSubtitle(language)}</p>
 
         <div className="tabs">
-          <button type="button" className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>
+          <button type="button" disabled={submitting} aria-pressed={mode === "login"} className={mode === "login" ? "active" : ""} onClick={() => chooseMode("login")}>
             {t.login.logInTab}
           </button>
-          <button type="button" className={mode === "signup" ? "active" : ""} onClick={() => setMode("signup")}>
+          <button type="button" disabled={submitting} aria-pressed={mode === "signup"} className={mode === "signup" ? "active" : ""} onClick={() => chooseMode("signup")}>
             {t.login.signUpTab}
           </button>
           <div className={`thumb${mode === "signup" ? " signup" : ""}`} />
@@ -49,8 +60,9 @@ export function LoginScreen() {
 
         <form onSubmit={submit}>
           <div className="field">
-            <label>{t.login.emailLabel}</label>
+            <label htmlFor="account-email">{t.login.emailLabel}</label>
             <input
+              id="account-email" autoComplete="email"
               type="email"
               placeholder={t.login.emailPlaceholder}
               value={email}
@@ -59,8 +71,9 @@ export function LoginScreen() {
             />
           </div>
           <div className="field">
-            <label>{t.login.passwordLabel}</label>
+            <label htmlFor="account-password">{t.login.passwordLabel}</label>
             <input
+              id="account-password" autoComplete={mode === "login" ? "current-password" : "new-password"}
               type="password"
               placeholder={t.login.passwordPlaceholder}
               value={password}
@@ -69,7 +82,7 @@ export function LoginScreen() {
               required
             />
           </div>
-          {error && <div className="error-banner">{error}</div>}
+          {error && <div className="error-banner" role="alert">{error}</div>}
           <button type="submit" className="cta" disabled={submitting}>
             {submitting ? t.login.pleaseWait : mode === "login" ? t.login.logInTab : t.login.signUpTab}
           </button>
@@ -79,7 +92,8 @@ export function LoginScreen() {
           <button
             type="button"
             className="link-button"
-            onClick={() => setMode(mode === "login" ? "signup" : "login")}
+            disabled={submitting}
+            onClick={() => chooseMode(mode === "login" ? "signup" : "login")}
           >
             {mode === "login" ? t.login.signUpTab : t.login.logInTab}
           </button>
@@ -87,4 +101,14 @@ export function LoginScreen() {
       </div>
     </div>
   );
+}
+
+// Server error codes come through as "...Error: invalid_credentials". Show the translated sentence, never the raw code.
+function friendlyAuthError(err: unknown, t: { wrongCredentials: string; emailTaken: string; checkDetails: string; tooManyAttempts: string; genericError: string }): string {
+  const text = err instanceof Error ? err.message : String(err);
+  if (text.includes("too_many_requests")) return t.tooManyAttempts;
+  if (text.includes("invalid_credentials")) return t.wrongCredentials;
+  if (text.includes("email_already_registered")) return t.emailTaken;
+  if (text.includes("invalid_request")) return t.checkDetails;
+  return t.genericError;
 }

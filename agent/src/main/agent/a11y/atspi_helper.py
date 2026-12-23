@@ -13,6 +13,7 @@ Requests:
   {"cmd":"act","path":"13.0.4","role":"push button","name":"Save","op":"click|set_text|insert_text|focus","text":"..."}
 """
 import json
+import re
 import sys
 import time
 
@@ -201,8 +202,8 @@ def cmd_snapshot(req):
     return {"ok": True, "app": app, "title": name_of(frame), "nodes": nodes, "truncated": len(nodes) >= max_nodes}
 
 
-def resolve(path):
-    node = Atspi.get_desktop(0)
+def resolve(path, root=None):
+    node = Atspi.get_desktop(0) if root is None else root
     for part in path.split("."):
         node = node.get_child_at_index(int(part))
         if node is None:
@@ -210,9 +211,39 @@ def resolve(path):
     return node
 
 
+def active_requested_frame(req):
+    permission_app = req.get("permission_app")
+    permission_title = req.get("permission_title")
+    if not permission_app or not permission_title:
+        return None
+    ignored_apps = set(req.get("ignored_active_apps") or [])
+    active = []
+    for path, app, frame in frames():
+        if not states(frame).get("active"):
+            continue
+        title = name_of(frame)
+        if re.search(permission_app, app.strip(), re.IGNORECASE) or re.search(permission_title, title, re.IGNORECASE):
+            return None
+        if app not in ignored_apps:
+            active.append((path, app, title, frame))
+    if len(active) != 1:
+        return None
+    path, app, title, frame = active[0]
+    if (path, app, title) != (req.get("frame_path"), req.get("frame_app"), req.get("frame_title")):
+        return None
+    return (path, app, frame)
+
+
 def cmd_act(req):
+    op = req.get("op")
     try:
-        node = resolve(req["path"])
+        if op == "insert_text":
+            picked = active_requested_frame(req)
+            if not picked or not req["path"].startswith(picked[0] + "."):
+                return {"ok": False, "error": "stale", "detail": "The intended window no longer has focus."}
+            node = resolve(req["path"][len(picked[0]) + 1:], picked[2])
+        else:
+            node = resolve(req["path"])
     except Exception:
         node = None
     if node is None:
@@ -221,7 +252,6 @@ def cmd_act(req):
         return {"ok": False, "error": "stale", "detail": "The window changed — look at the screen again."}
     if req.get("name") is not None and name_of(node)[:120] != req["name"]:
         return {"ok": False, "error": "stale", "detail": "The window changed — look at the screen again."}
-    op = req.get("op")
     ifaces = interfaces(node)
     try:
         if op == "click":
@@ -238,6 +268,8 @@ def cmd_act(req):
                 return {"ok": False, "error": "not_editable", "detail": "This field can't be typed into."}
             return {"ok": bool(Atspi.EditableText.set_text_contents(node, req.get("text", "")))}
         if op == "insert_text":
+            if not states(node).get("focused") or not states(picked[2]).get("active"):
+                return {"ok": False, "error": "stale", "detail": "The intended field no longer has focus."}
             if "EditableText" not in ifaces:
                 return {"ok": False, "error": "not_editable", "detail": "This field can't be typed into."}
             text = req.get("text", "")
@@ -252,9 +284,9 @@ def cmd_act(req):
     return {"ok": False, "error": "bad_op", "detail": f"Unknown operation {op}"}
 
 
-def focused_editable():
+def focused_editable(req):
     """Path of the focused editable text element in the active window, if any (used by type_text)."""
-    picked = pick_window("")
+    picked = active_requested_frame(req)
     if not picked:
         return None
     base, _, frame = picked
@@ -284,7 +316,7 @@ def main():
     elif cmd == "act":
         out = cmd_act(req)
     elif cmd == "focused_editable":
-        out = {"ok": True, "element": focused_editable()}
+        out = {"ok": True, "element": focused_editable(req)}
     else:
         out = {"ok": False, "error": "bad_cmd"}
     print(json.dumps(out, ensure_ascii=False))

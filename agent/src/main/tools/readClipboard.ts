@@ -18,7 +18,7 @@ export const readClipboardTool: ToolDefinition<Record<string, never>> = {
   permissions: ["clipboard-read"],
   parseArgs: (raw) => argsSchema.parse(raw),
   async execute() {
-    const text = clipboard.readText().trim();
+    const text = (await clipboard.readText()).trim();
     if (!text) {
       return { ok: false, message: "The clipboard is empty." };
     }

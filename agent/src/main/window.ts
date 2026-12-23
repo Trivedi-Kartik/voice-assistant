@@ -1,5 +1,6 @@
 import { app, BrowserWindow } from "electron";
 import path from "node:path";
+import { iconPath } from "./tray/trayMenu.js";
 
 // Secure by construction: contextIsolation + sandbox on, nodeIntegration off. The
 // renderer gets ONLY what preload/index.ts explicitly exposes via contextBridge —
@@ -11,6 +12,7 @@ export function createMainWindow(): BrowserWindow {
     minWidth: 380,
     minHeight: 560,
     title: "Karvix",
+    icon: iconPath(),
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.js"),
       contextIsolation: true,

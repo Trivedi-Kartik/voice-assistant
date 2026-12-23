@@ -1,4 +1,5 @@
-import { BotAvatar } from "./BotAvatar";
+import { KarvixMark } from "./KarvixMark";
+import { PanelDialog } from "./PanelDialog";
 import { useDictionary } from "../i18n";
 
 // Small line icons, one per group — same stroke weight/rounding as the bot
@@ -36,9 +37,10 @@ const ICONS = [
 export function HelpPanel({ onClose }: { onClose: () => void }) {
   const t = useDictionary();
   return (
-    <div className="help-panel">
+    <PanelDialog className="help-panel" title={t.help.heading} onClose={onClose}>
+      <div className="panel-scroll">
       <div className="help-hero">
-        <BotAvatar size="lg" />
+        <KarvixMark />
         <h2 className="wordmark">{t.help.heading}</h2>
         <p className="hint help-intro">
           {t.help.introBeforeHotkey}
@@ -68,9 +70,10 @@ export function HelpPanel({ onClose }: { onClose: () => void }) {
       </div>
 
       <p className="hint">{t.help.footerHint}</p>
+      </div>
       <button className="link-button" onClick={onClose}>
         {t.help.close}
       </button>
-    </div>
+    </PanelDialog>
   );
 }

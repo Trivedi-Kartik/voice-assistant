@@ -1,4 +1,8 @@
-import { getDeviceId, getDeviceName } from "./deviceId.js";
+import { memoryId, parseMemoryPage, type MemoryPage } from "../../shared/memories.js";
+import { parseActivity, type ActivityItem } from "../../shared/activity.js";
+import { parseDailyUsage, type DailyUsage } from "../../shared/dailyUsage.js";
+import { getDeviceId, getDeviceName, rotateDeviceId } from "./deviceId.js";
+import { isDeviceTakenResponse } from "./deviceConflict.js";
 import { loadRefreshToken, saveRefreshToken, clearRefreshToken } from "./tokenStore.js";
 import { DEVICE_CAPABILITIES } from "../deviceCapabilities.js";
 
@@ -118,6 +122,68 @@ class AuthManager {
     this.session.language = language;
   }
 
+  async getMemories(after?: unknown, exactId?: string): Promise<MemoryPage> {
+    const session = this.session;
+    if (!session) throw new Error("not_logged_in");
+    const query = exactId ? "?id=" + memoryId(exactId) : after === undefined ? "" : "?after=" + memoryId(after);
+    const res = await fetch(`${SERVER_HTTP_URL}/auth/me/memories${query}`, {
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+      signal: AbortSignal.timeout(15000),
+      redirect: "error",
+    });
+    if (!res.ok) throw new Error("memories_unavailable");
+    const data = await res.json();
+    if (this.session !== session) throw new Error("session_changed");
+    return parseMemoryPage(data);
+  }
+
+  async forgetMemory(value: unknown, confirm: (text: string) => Promise<boolean>): Promise<boolean> {
+    const session = this.session;
+    if (!session) throw new Error("not_logged_in");
+    const id = memoryId(value);
+    const {items} = await this.getMemories(undefined, id);
+    if (items.length !== 1 || items[0].id !== id || this.session !== session) throw new Error("memory_changed");
+    if (!await confirm(items[0].factText)) return false;
+    if (this.session !== session) throw new Error("session_changed");
+    const res = await fetch(`${SERVER_HTTP_URL}/auth/me/memories/${id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+      signal: AbortSignal.timeout(15000),
+      redirect: "error",
+    });
+    if (res.status !== 204 || this.session !== session) throw new Error("forget_memory_failed");
+    return true;
+  }
+
+  async getActivity(): Promise<ActivityItem[]> {
+    const session = this.session;
+    if (!session) throw new Error("not_logged_in");
+    const res = await fetch(`${SERVER_HTTP_URL}/auth/me/activity`, {
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+      signal: AbortSignal.timeout(15000),
+      redirect: "error",
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error("activity_unavailable");
+    const data = await res.json();
+    if (session !== this.session) throw new Error("session_changed");
+    return parseActivity(data);
+  }
+
+  async getUsage(): Promise<DailyUsage> {
+    const session = this.session;
+    if (!session) throw new Error("not_logged_in");
+    const res = await fetch(`${SERVER_HTTP_URL}/auth/me/usage`, {
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+      signal: AbortSignal.timeout(15000),
+      redirect: "error",
+    });
+    if (!res.ok) throw new Error("usage_unavailable");
+    const data = await res.json();
+    if (this.session !== session) throw new Error("session_changed");
+    return parseDailyUsage(data);
+  }
+
   async getWsTicket(): Promise<string> {
     if (!this.session) throw new Error("not_logged_in");
     const request = () =>
@@ -204,14 +270,15 @@ class AuthManager {
     return ((await res.json()) as { location: { x: number; y: number } | null }).location;
   }
 
-  private async postCredentials(path: string, email: string, password: string): Promise<TokenResponse> {
+  private async postCredentials(path: string, email: string, password: string, retried = false): Promise<TokenResponse> {
+    const deviceId = getDeviceId();
     const res = await fetch(`${SERVER_HTTP_URL}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         email,
         password,
-        deviceId: getDeviceId(),
+        deviceId,
         deviceName: getDeviceName(),
         platform: currentPlatform(),
         capabilities: DEVICE_CAPABILITIES,
@@ -219,6 +286,11 @@ class AuthManager {
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
+      // This PC's device id belongs to another account (shared PC). Use a fresh id once and retry.
+      if (!retried && isDeviceTakenResponse(res.status, body)) {
+        rotateDeviceId();
+        return this.postCredentials(path, email, password, true);
+      }
       throw new Error(body.error ?? `request_failed_${res.status}`);
     }
     return res.json() as Promise<TokenResponse>;

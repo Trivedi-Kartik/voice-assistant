@@ -12,12 +12,15 @@
 // All three constants below are starting points, not tuned against a real
 // mic/room — see docs/ARCHITECTURE.md and the continuous-conversation
 // plan's verification notes. Expect to retune after real usage.
-const POLL_INTERVAL_MS = 100;
-const RMS_SPEECH_THRESHOLD = 0.02;
+// Sample often: each poll reads one ~43 ms window, so polling every 100 ms counted less than half of the real speech and a
+// one-word answer ("Yes.", "Stop.") never reached the arming threshold below (found 2026-12-20, test/silenceDetector.test.js).
+const POLL_INTERVAL_MS = 25;
+const RMS_SPEECH_THRESHOLD = 0.012;
 // The silence timer isn't allowed to fire until at least this much
 // above-threshold audio has been seen — otherwise a fresh recording (before
 // the user has said anything at all) would immediately auto-stop itself.
-const MIN_SPEECH_MS_BEFORE_ARMED = 400;
+// Short enough that a spoken "yes", "no" or "stop" arms it; long enough that a 100 ms click or tap does not.
+const MIN_SPEECH_MS_BEFORE_ARMED = 250;
 // Natural pause length before treating the utterance as finished — long
 // enough to survive a mid-sentence breathing pause, short enough to not
 // feel laggy.

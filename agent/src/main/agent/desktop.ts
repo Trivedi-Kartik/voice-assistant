@@ -6,7 +6,9 @@ import { homeDir } from "./paths.js";
 import type { AgentActionWire } from "../../shared/protocol.js";
 import type { AgentActionResult } from "./skills.js";
 import { portalKeys, portalType } from "./a11y/portal.js";
-import { clickElement, closeWindowByTitle, focusWindowByTitle, keyboardTargetCheck, listWindows, setElementText, takeSnapshot, typeIntoFocused, uiAvailable } from "./ui.js";
+import { chromeNeedsRestart } from "./chromeLaunch.js";
+import { restartChromeReadable } from "./chromeSession.js";
+import { clickElement, closeWindowByTitle, focusWindowByTitle, keyboardTargetCheck, listWindows, setElementText, takeSnapshot, typeIntoFocused, uiAvailable, lastSnapshotInfo } from "./ui.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -173,7 +175,7 @@ async function linuxUi(a: AgentActionWire): Promise<AgentActionResult> {
         const r = await portalType(str(a.args.text));
         if (r.ok || !a11y) return r;
       }
-      if (a11y) return typeIntoFocused(str(a.args.text));
+      if (a11y) return typeIntoFocused(str(a.args.text), str(a.args.window));
       return { ok: false, message: "I can't type into other apps on this system yet." };
     }
     case "focus_window": {
@@ -227,9 +229,20 @@ export async function runUiAction(a: AgentActionWire): Promise<AgentActionResult
 }
 
 // The explicit `observe` action: windows + the active window's elements.
-export async function observeUi(windowQuery = ""): Promise<AgentActionResult> {
+export async function observeUi(windowQuery = "", confirmed = false): Promise<AgentActionResult> {
   const obs = await observe();
-  const snap = await takeSnapshot(windowQuery);
+  let snap = await takeSnapshot(windowQuery);
+  // Chrome only exposes its UI when started with accessibility on. Looking at one that exposes nothing: ask, then restart it
+  // (closes it gracefully, reopens with the same tabs) and look again.
+  const info = snap.ok ? lastSnapshotInfo() : undefined;
+  if (info && chromeNeedsRestart({ app: info.app, nodes: info.nodes, platform: process.platform })) {
+    if (!confirmed) {
+      return { ok: false, message: "Needs confirmation.", needsConfirmation: { prompt: "Chrome needs a restart so I can control it. I'll close it and reopen it with your tabs. Save anything unsaved first. Say yes to confirm.", kind: "restart_browser", target: "Chrome" } };
+    }
+    if (!(await restartChromeReadable())) return { ok: false, message: "Chrome didn't close in time, so I left it as it was." };
+    await new Promise((r) => setTimeout(r, 9000)); // let the restored window come up before looking again
+    snap = await takeSnapshot(windowQuery);
+  }
   return { ok: true, message: snap.ok ? "Looked at the active window." : snap.message, observation: { ...obs, ...(snap.ok ? { elements: snap.text } : {}) } };
 }
 

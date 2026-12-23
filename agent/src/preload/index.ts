@@ -12,13 +12,26 @@ contextBridge.exposeInMainWorld("jarvis", {
     stop: () => ipcRenderer.send("tts:stop"),
   },
   voice: {
+    status: (language: string) => ipcRenderer.invoke("voice:status", language),
+    onStatusChanged: (cb: () => void) => {
+      const listener = () => cb();
+      ipcRenderer.on("voice:statusChanged", listener);
+      return () => { ipcRenderer.removeListener("voice:statusChanged", listener); };
+    },
     synthesize: (text: string, language: string) => ipcRenderer.invoke("voice:synthesize", text, language),
+    beginStop: () => ipcRenderer.invoke("voice:beginStop"),
+    acceptStop: (id: number, samples: Float32Array, rate: number) => ipcRenderer.invoke("voice:acceptStop", id, samples, rate),
+    endStop: (id: number) => ipcRenderer.send("voice:endStop", id),
   },
   consent: {
     hasConsented: () => ipcRenderer.invoke("consent:hasConsented"),
     record: () => ipcRenderer.invoke("consent:record"),
   },
   auth: {
+    getMemories: (after?: string) => ipcRenderer.invoke("auth:getMemories", after),
+    getActivity: () => ipcRenderer.invoke("auth:getActivity"),
+    forgetMemory: (id: string) => ipcRenderer.invoke("auth:forgetMemory", id),
+    getUsage: () => ipcRenderer.invoke("auth:getUsage"),
     getSession: () => ipcRenderer.invoke("auth:getSession"),
     signup: (email: string, password: string) => ipcRenderer.invoke("auth:signup", { email, password }),
     login: (email: string, password: string) => ipcRenderer.invoke("auth:login", { email, password }),
@@ -27,6 +40,21 @@ contextBridge.exposeInMainWorld("jarvis", {
     onSessionChanged: (cb: (payload: { loggedIn: boolean }) => void) => {
       ipcRenderer.on("auth:sessionChanged", (_e, payload) => cb(payload));
     },
+  },
+  chromeControl: {
+    get: () => ipcRenderer.invoke("chromeControl:get") as Promise<boolean>,
+    set: (on: boolean) => ipcRenderer.invoke("chromeControl:set", on) as Promise<{ ok: boolean; message: string; enabled: boolean }>,
+  },
+  inputPermission: {
+    request: () => ipcRenderer.invoke("inputPermission:request") as Promise<{ ok: boolean; message: string }>,
+  },
+  screenPermission: {
+    get: () => ipcRenderer.invoke("screenPermission:get") as Promise<boolean>,
+    set: (on: boolean) => ipcRenderer.invoke("screenPermission:set", on) as Promise<boolean>,
+  },
+  pcAgent: {
+    get: () => ipcRenderer.invoke("pcAgent:get") as Promise<boolean>,
+    set: (on: boolean) => ipcRenderer.invoke("pcAgent:set", on) as Promise<boolean>,
   },
   planner: {
     get: () => ipcRenderer.invoke("planner:get"),

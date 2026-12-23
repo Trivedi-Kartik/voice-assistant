@@ -1,4 +1,13 @@
 import { useEffect, useState } from "react";
+import { KarvixMark } from "./KarvixMark";
+import { PanelDialog } from "./PanelDialog";
+import { UsageCard, usageLabels } from "./UsageCard";
+import { MemoryCard } from "./MemoryCard";
+import { memoryLabels } from "../../shared/memoryLabels";
+import { VoicePreview } from "./VoicePreview";
+import { voiceLabels } from "../i18n/voiceLabels";
+import { settingsJump, themeLabels } from "../i18n/voiceCopy";
+import { chooseTheme, theme } from "../theme";
 import { useAppStore } from "../state/store";
 import { SUPPORTED_LANGUAGES, LANGUAGE_NATIVE_NAMES } from "../i18n/languages";
 import { useDictionary } from "../i18n";
@@ -26,9 +35,35 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
   const [model, setModel] = useState("");
   const [plannerKey, setPlannerKey] = useState("");
   const [plannerStatus, setPlannerStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  // The beta and screenshot permission are independent.
+  const [pcAgentOn, setPcAgentOn] = useState(false);
+  const [screenOn, setScreenOn] = useState<boolean | null>(null);
+  const [screenStatus, setScreenStatus] = useState<"busy" | "ready" | "error">("busy");
+
+  async function syncScreen(next?: boolean) {
+    setScreenStatus("busy");
+    try {
+      const permission = window.jarvis.screenPermission;
+      const actual = next === undefined ? await permission.get() : await permission.set(next);
+      if (typeof actual !== "boolean" || (next !== undefined && actual !== next)) throw new Error();
+      setScreenOn(actual);
+      setScreenStatus("ready");
+    } catch {
+      // A write may have reached storage before IPC failed. Re-read on retry.
+      setScreenOn(null);
+      setScreenStatus("error");
+    }
+  }
+  // Computer control setup: Chrome always starts ready to be controlled (a per-user launcher), and keyboard/mouse approval.
+  const [chromeOn, setChromeOn] = useState(false);
+  const [chromeMsg, setChromeMsg] = useState("");
+  const [inputMsg, setInputMsg] = useState("");
 
   useEffect(() => {
     window.jarvis.customApps.list().then(setCustomApps);
+    window.jarvis.pcAgent.get().then(setPcAgentOn).catch(() => setPcAgentOn(false));
+    void syncScreen();
+    window.jarvis.chromeControl.get().then(setChromeOn).catch(() => setChromeOn(false));
     window.jarvis.planner
       .get()
       .then((p) => {
@@ -93,18 +128,56 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
     setCustomApps((apps) => apps.filter((a) => a.name !== name));
   }
 
+  const sections = [
+    "languageTitle", "groqKeyTitle", "inputPermTitle", "chromeControlTitle",
+    "screenPermTitle", "pcAgentTitle", "plannerTitle", "myAppsTitle",
+  ] as const;
+  const jumpLabel = settingsJump(language);
+  const [themeLabel, light, dark, system] = themeLabels(language);
   return (
-    <div className="settings-panel">
+    <PanelDialog className="settings-panel" title={t.settings.heading} onClose={onClose}>
       <div className="help-hero">
+        <KarvixMark />
         <h2 className="wordmark">{t.settings.heading}</h2>
       </div>
+      <div className="field settings-jump">
+        <select aria-label={jumpLabel} value="" onChange={(event) => {
+          const heading = document.getElementById("settings-" + event.target.value);
+          heading?.focus({ preventScroll: true });
+          heading?.scrollIntoView({ block: "start" });
+        }}>
+          <option value="" disabled>{jumpLabel}</option>
+          <option value="theme">{themeLabel}</option>
+          <option value="voice">{voiceLabels(language).title}</option>
+          <option value="memories">{memoryLabels(language).title}</option>
+          <option value="usage">{usageLabels(language)[0]}</option>
+          {sections.map(key => key === "plannerTitle" && !providers.length ? null : (
+            <option key={key} value={key}>{t.settings[key]}</option>
+          ))}
+        </select>
+      </div>
+      <div className="panel-scroll">
+      <section className="settings-card">
+        <h3 className="settings-card-title" id="settings-theme" tabIndex={-1}>{themeLabel}</h3>
+        <div className="field">
+          <select aria-labelledby="settings-theme" defaultValue={theme} onChange={e => chooseTheme(e.target.value)}>
+            <option value="light">{light}</option>
+            <option value="dark">{dark}</option>
+            <option value="system">{system}</option>
+          </select>
+        </div>
+      </section>
+
+      <VoicePreview language={language} />
+      <MemoryCard language={language} />
+      <UsageCard language={language} />
 
       <section className="settings-card">
-        <h3 className="settings-card-title">{t.settings.languageTitle}</h3>
+        <h3 className="settings-card-title" id="settings-languageTitle" tabIndex={-1}>{t.settings.languageTitle}</h3>
         <p className="hint">{t.settings.languageHint}</p>
         <div className="field">
-          <label>{t.settings.languageLabel}</label>
-          <select value={language} onChange={(e) => changeLanguage(e.target.value)}>
+          <label htmlFor="language">{t.settings.languageLabel}</label>
+          <select id="language" value={language} onChange={(e) => changeLanguage(e.target.value)}>
             {SUPPORTED_LANGUAGES.map((code) => (
               <option key={code} value={code}>
                 {LANGUAGE_NATIVE_NAMES[code]}
@@ -116,11 +189,12 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
       </section>
 
       <section className="settings-card">
-        <h3 className="settings-card-title">{t.settings.groqKeyTitle}</h3>
+        <h3 className="settings-card-title" id="settings-groqKeyTitle" tabIndex={-1}>{t.settings.groqKeyTitle}</h3>
         <p className="hint">{t.settings.groqKeyHint}</p>
         <div className="field">
-          <label>{t.settings.groqKeyLabel}</label>
+          <label htmlFor="groqKey">{t.settings.groqKeyLabel}</label>
           <input
+            id="groqKey" autoComplete="off"
             type="password"
             placeholder="gsk_..."
             value={apiKey}
@@ -134,16 +208,116 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
         {status === "error" && <div className="error-banner">{t.settings.groqKeyError}</div>}
       </section>
 
+      <section className="settings-card">
+        <h3 className="settings-card-title" id="settings-inputPermTitle" tabIndex={-1}>{t.settings.inputPermTitle}</h3>
+        <p className="hint">{t.settings.inputPermHint}</p>
+        <button
+          className="cta"
+          onClick={async () => {
+            setInputMsg("…");
+            try {
+              setInputMsg((await window.jarvis.inputPermission.request()).message);
+            } catch {
+              setInputMsg(t.login.genericError);
+            }
+          }}
+        >
+          {t.settings.inputPermButton}
+        </button>
+        {inputMsg && <p className="hint" data-testid="input-permission-message">{inputMsg}</p>}
+      </section>
+
+      <section className="settings-card">
+        <h3 className="settings-card-title" id="settings-chromeControlTitle" tabIndex={-1}>{t.settings.chromeControlTitle}</h3>
+        <p className="hint">{t.settings.chromeControlHint}</p>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={chromeOn}
+            onChange={async (e) => {
+              const next = e.target.checked;
+              setChromeOn(next);
+              try {
+                const r = await window.jarvis.chromeControl.set(next);
+                setChromeOn(r.enabled);
+                setChromeMsg(r.ok ? "" : r.message);
+              } catch {
+                setChromeOn(!next);
+              }
+            }}
+          />
+          {t.settings.chromeControlOn}
+        </label>
+        {chromeMsg && <p className="hint">{chromeMsg}</p>}
+      </section>
+
+      <section className="settings-card">
+        <h3 className="settings-card-title" id="settings-screenPermTitle" tabIndex={-1}>{t.settings.screenPermTitle}</h3>
+        <p className="hint" id="screen-hint">{t.settings.screenPermHint}</p>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            aria-describedby="screen-hint"
+            ref={el => { if (el) el.indeterminate = screenOn === null; }}
+            checked={screenOn === true}
+            disabled={screenStatus !== "ready"}
+            onChange={e => void syncScreen(e.target.checked)}
+          />
+          {t.settings.screenPermOn}
+        </label>
+        {screenStatus === "error" && (
+          <div className="error-banner" role="alert">
+            {t.settings.permissionError}
+            <button type="button" className="link-button" onClick={() => void syncScreen()}>
+              {t.settings.retryPermission}
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className="settings-card">
+        <h3 className="settings-card-title" id="settings-pcAgentTitle" tabIndex={-1}>{t.settings.pcAgentTitle}</h3>
+        <p className="hint">{t.settings.pcAgentHint}</p>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={pcAgentOn}
+            onChange={async (e) => {
+              const next = e.target.checked;
+              setPcAgentOn(next);
+              try {
+                setPcAgentOn(await window.jarvis.pcAgent.set(next));
+              } catch {
+                setPcAgentOn(!next);
+              }
+            }}
+          />
+          {t.settings.pcAgentOn}
+        </label>
+      </section>
+
       {providers.length > 0 && (
         <section className="settings-card">
-          <h3 className="settings-card-title">{t.settings.plannerTitle}</h3>
+          <h3 className="settings-card-title" id="settings-plannerTitle" tabIndex={-1}>{t.settings.plannerTitle}</h3>
           <p className="hint">{t.settings.plannerHint}</p>
           <p className="hint">
             {current ? `${t.settings.plannerUsing} ${providers.find((p) => p.id === current.provider)?.label ?? current.provider} · ${current.model}` : t.settings.plannerDefault}
           </p>
           <div className="field">
-            <label>{t.settings.plannerProviderLabel}</label>
-            <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+            <label htmlFor="plannerProvider">{t.settings.plannerProviderLabel}</label>
+            <select
+              id="plannerProvider"
+              value={provider}
+              disabled={plannerStatus === "saving"}
+              onChange={(e) => {
+                // Real bug, caught by the Chrome settings test. The previous provider's
+                // draft key could be saved for a different provider.
+                setPlannerKey("");
+                setModel("");
+                setPlannerStatus("idle");
+                setProvider(e.target.value);
+              }}
+            >
               {providers.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.label}
@@ -152,12 +326,21 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
             </select>
           </div>
           <div className="field">
-            <label>{t.settings.plannerModelLabel}</label>
-            <input type="text" value={model} onChange={(e) => setModel(e.target.value)} />
+            <label htmlFor="plannerModel">{t.settings.plannerModelLabel}</label>
+            <input
+              type="text" id="plannerModel"
+              placeholder={provider === "groq" ? "openai/gpt-oss-20b" : undefined}
+              disabled={plannerStatus === "saving"} value={model}
+              onChange={(e) => { setModel(e.target.value); setPlannerStatus("idle"); }}
+            />
           </div>
           <div className="field">
-            <label>{t.settings.plannerKeyLabel}</label>
-            <input type="password" value={plannerKey} onChange={(e) => setPlannerKey(e.target.value)} />
+            <label htmlFor="plannerKey">{t.settings.plannerKeyLabel}</label>
+            <input
+              type="password" id="plannerKey"
+              autoComplete="off" disabled={plannerStatus === "saving"} value={plannerKey}
+              onChange={(e) => { setPlannerKey(e.target.value); setPlannerStatus("idle"); }}
+            />
           </div>
           <button className="cta" onClick={savePlanner} disabled={!provider || !model.trim() || plannerKey.trim().length < 10 || plannerStatus === "saving"}>
             {plannerStatus === "saving" ? t.settings.saving : t.settings.plannerSave}
@@ -173,7 +356,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
       )}
 
       <section className="settings-card">
-        <h3 className="settings-card-title">{t.settings.myAppsTitle}</h3>
+        <h3 className="settings-card-title" id="settings-myAppsTitle" tabIndex={-1}>{t.settings.myAppsTitle}</h3>
         <p className="hint">{t.settings.myAppsHint}</p>
         {customApps.length === 0 ? (
           <p className="hint">{t.settings.noneAddedYet}</p>
@@ -194,9 +377,10 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
       <button type="button" className="link-button" onClick={() => window.jarvis.shell.openPrivacyPolicy()}>
         {t.settings.privacyPolicyLink}
       </button>
+      </div>
       <button className="link-button" onClick={onClose}>
         {t.settings.close}
       </button>
-    </div>
+    </PanelDialog>
   );
 }
