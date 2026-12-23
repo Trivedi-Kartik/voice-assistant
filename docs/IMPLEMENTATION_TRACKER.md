@@ -6,7 +6,7 @@
 |---|---|
 | Last completed | [V3 — Show outcomes in Activity](plans/2026-12-20-activity.md). Real Electron run passed 22/22 with voice staged, no error banner and no error output from the app. The Kokoro voice error you saw came from the test not staging the voice model and is fixed in the test. |
 | In progress | **V4 daily-use acceptance is open.** 23 Dec: Daily seeds 42/43 on real Groq passed 3/5 and 1/5; two defects found and fixed test-first (misheard multi-word approval, combined append planned without append-only). After the fixes (valid runs, no rate limits): Daily 42 5/5, Daily 43 1/5, first-time 3/4 and 4/4, non-English 1/2 and 1/2, misuse 1/1 and 1/1. Every failure was a recognition miss on a new filename or a misheard yes, all handled safely with nothing written. Windows, microphones and a human pilot are still open. The 22 Dec matrix rerun was cut short by the free-tier daily quota and is not valid evidence. Earlier full matrix: 14/24 across four profiles and two seeds. The earlier focused correction passed 1/1 and a targeted Daily run passed 5/5. [Full matrix](testing/EVIDENCE.md#2026-12-22--v4-full-hosted-persona-matrix-after-regression-fixes) |
-| Next implementation | **V5 — Save and reuse a routine** (not started), after V4 closes. Deploy rule: apply the V4c migration before the server image. |
+| Next implementation | **V5 — Save and reuse a routine**: [plan drafted](plans/2026-12-23-v5-save-reuse-routine.md), owner decisions recorded (server storage, last successful request, read-back on first run, English triggers, 20 routines / 512 characters); no code yet. V4 acceptance (Windows, microphones, pilot) is still open. Deploy rule: apply the V4c migration before the server image. |
 | Current release blocker | The matrix exposed exact filename and approval recognition misses and a transcription timeout. Some Daily failures depended on an earlier miss. Varied correction wording, Windows and physical microphones remain open. Packaged Linux Chrome recovery passed with scripted recognition and inference. [Full matrix](testing/EVIDENCE.md#2026-12-22--v4-full-hosted-persona-matrix-after-regression-fixes) · [Trial checklist](testing/DAILY_USE.md) |
 
 [Product plan and research](plans/2026-12-19-karvix-desktop-assistant.md) · [Feature plans](plans/) · [Change history](CHANGELOG.md) · [Recorded tests](testing/EVIDENCE.md) · [Lessons learned](improvement.md)
@@ -58,7 +58,7 @@ Order is provisional. A reproduced unsafe action or privacy issue takes priority
 | Order | Status | Work | How we will know it works |
 |---|---|---|---|
 | V4 | In progress (plan) | Preview and correct the daily workflow | Switching notes before approval leaves the original untouched. Stop prevents later steps. Confirm the final note and reminder independently. Retry only the missing step. |
-| V5 | Planned | Save and reuse a routine | Save only on request, show its permissions, support disabling and deletion, and never reuse a previous approval. Defer calendar integration until the local workflow passes. |
+| V5 | In progress (plan only; started 23 Dec while V4 acceptance is still open, by the owner's decision. No code, no deploy before the V4 pilot passes; pilot findings first) | Save and reuse a routine | Save only on request, show its permissions, support disabling and deletion, and never reuse a previous approval. Defer calendar integration until the local workflow passes. |
 
 ## Completed pieces
 
