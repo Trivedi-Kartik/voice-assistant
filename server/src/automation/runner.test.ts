@@ -13,6 +13,25 @@ const make = () => {
   return { runner, sent };
 };
 
+import { decideNextAction } from "./vision.js";
+
+it("Stop during vision discards the model's late click", async () => {
+  const { runner, sent } = make();
+  vi.mocked(decideNextAction).mockImplementationOnce(async () => {
+    runner.handleCancel(runner.id);
+    return { type: "click", x: 1, y: 2, risk: "low", reasoning: "late" };
+  });
+  const outcome = runner.run("start");
+  runner.handleObservation(runner.id, "fixture");
+  await Promise.resolve();
+  await Promise.resolve();
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  const types = sent.map(m => m.type);
+  runner.abort();
+  await outcome;
+  expect(types).toEqual(["automation_start", "automation_stop"]);
+});
+
 afterEach(() => vi.useRealTimers());
 
 // Regression: these waits used to have no timeout and abort() didn't exist, so a device that

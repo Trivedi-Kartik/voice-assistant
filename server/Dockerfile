@@ -1,4 +1,4 @@
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 # Real bug, caught by actually running the built image (not just building
 # it): node:20-alpine has libssl.so.3 (OpenSSL 3.x) as a base dependency, but
@@ -9,7 +9,7 @@ WORKDIR /app
 # file or directory". Installing the real package makes detection accurate
 # instead of a wrong guess.
 RUN apk add --no-cache openssl
-COPY package.json package-lock.json* ./
+COPY package.json package-lock.json ./
 # Real bug, caught by an actual deploy attempt (this Dockerfile had never
 # been successfully built before): `npm install` runs Prisma's own
 # `postinstall: prisma generate` hook automatically, but at this point
@@ -18,23 +18,23 @@ COPY package.json package-lock.json* ./
 # before the explicit `npm run prisma:generate` step below ever ran. Copying
 # just the schema first is enough for postinstall to succeed.
 COPY prisma ./prisma
-RUN npm install
+RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM node:20-alpine
+FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 # Same fix as the build stage — needed here too since this stage runs its
-# own `npm install --omit=dev` (see below).
+# own `npm ci --omit=dev` (see below).
 RUN apk add --no-cache openssl
-COPY package.json package-lock.json* ./
+COPY package.json package-lock.json ./
 # Same fix as the build stage above — this stage's `npm install --omit=dev`
 # hit the identical postinstall failure. The Prisma client this generates
 # gets overwritten by the build stage's already-correct one two lines down
 # anyway; this just needs to not crash the install.
 COPY prisma ./prisma
-RUN npm install --omit=dev
+RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 

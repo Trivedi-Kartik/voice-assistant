@@ -1,4 +1,5 @@
 import type { WebSocket } from "ws";
+import { collectTurnUsage, markTurnComplete } from "../turnUsage.js";
 import { v4 as uuid } from "uuid";
 import { z } from "zod";
 import { promises as fs } from "node:fs";
@@ -12,22 +13,29 @@ import { SERVER_TOOL_NAMES } from "../tools/schemas.js";
 import { AutomationRunner, type AutomationOutcome } from "../automation/runner.js";
 import { LANGUAGE_NAMES, type LanguageCode } from "../i18n/languages.js";
 import { getMessages } from "../i18n/messages.js";
-import { classifyConfirmation } from "../i18n/confirmation.js";
+import { classifyConfirmation, isPlainDecline, shortFileApprovalReply } from "../i18n/confirmation.js";
 import { resolveGroqKey } from "../groqKey.js";
-import { runToolLoop } from "../toolLoop.js";
-import { checkAndConsumeTurn, checkAndConsumePcTask, recordUsage } from "../rateLimit.js";
+import { runToolLoop, verifiedReminder } from "../toolLoop.js";
+import { checkAndConsumeTurn, checkAndConsumePcTask, pcTaskAllowanceOrRefuse, recordUsage } from "../rateLimit.js";
 import { redis, conversationKey, CONVERSATION_TTL_SECONDS } from "../redis.js";
 import { db } from "../db.js";
 import { tryAcquireUserLock, releaseUserLock } from "./userLock.js";
 import { createConversation, appendMessage } from "../memory/conversationStore.js";
 import { saveMemoryFact, findRelevantMemories, type RelevantMemory } from "../memory/memoryStore.js";
 import { trimHistory } from "./historyTrim.js";
+import { TurnTimer } from "./turnTimer.js";
 import { env } from "../env.js";
 import { speech } from "../tts/index.js";
 import { AgentRunner } from "../agent/runner.js";
+import { goalTargetsSystemLocation } from "../agent/systemLocation.js";
+import { ScriptedPlanner, scriptedAppend } from "../agent/scriptedPlanner.js";
+import { isDesktopAppendWithReminder, isStandaloneDesktopAppend } from "../agent/desktopAppend.js";
+import type { Planner } from "../agent/planner.js";
+import type { BrowserScript } from "../agent/intents.js";
 import { selectPlanner } from "../agent/plannerSelection.js";
 import { WsAgentDevice } from "../agent/wsDevice.js";
 import type { AgentOutcome } from "../agent/types.js";
+import { ledgerDispatch, withStepLedger } from "../tasks/stepLedger.js";
 import { createTask, appendTaskStep, completeTask, type TaskStatus, type TaskStepKind } from "../tasks/taskStore.js";
 
 // The rename to "Karvix" (see docs/CHANGELOG.md) only ever touched branding
@@ -35,7 +43,7 @@ import { createTask, appendTaskStep, completeTask, type TaskStatus, type TaskSte
 // updated, so the model had no idea its own name was Karvix. Confirmed via
 // real usage: greeting it by name got a confused/generic reply since
 // "Karvix" was just an unexplained word to it.
-const SYSTEM_PROMPT =
+export const SYSTEM_PROMPT =
   "You are Karvix, a helpful voice assistant running on the user's device. If the user " +
   "greets you or addresses you by name, respond naturally as yourself, not as if asked " +
   "about a third party. Replies are spoken " +
@@ -48,7 +56,9 @@ const SYSTEM_PROMPT =
   "same thing twice or more. Never mention tool or function names, and never include code, " +
   "JSON, or programming syntax of any kind in your reply — describe outcomes in plain " +
   "language only (e.g. \"I found some results for that\" or \"Chrome should be open now\"), " +
-  "never HOW you did it.";
+  "never HOW you did it. You cannot send messages or emails, make calls, or post to " +
+  "WhatsApp, SMS, Telegram or any chat app. If asked to, say plainly that you can't do that " +
+  "yet, and never say you will or can send it.";
 
 // Phase 2: relevant memories (semantic search over this user's remembered
 // preferences, see memory/memoryStore.ts) get folded into the system prompt
@@ -89,7 +99,8 @@ function rateLimitMessage(err: unknown, language: string): string {
 // ~10 MB of webm/opus is many minutes of speech; anything beyond is a bug or abuse, not an utterance.
 const MAX_UTTERANCE_BYTES = 10 * 1024 * 1024;
 
-const KNOWN_CLIENT_FEATURES = new Set(["pc_agent", "assistant_audio"]);
+const APPROVAL_WINDOW_MS = 60_000;
+const KNOWN_CLIENT_FEATURES = new Set(["pc_agent", "assistant_audio", "screen_ok", "local_tts", "write_preview"]);
 const TOOL_TIMEOUT_MS = 12_000;
 // Mirrors the same override on the client (agent/src/main/tools/index.ts) —
 // add_custom_app blocks on a human browsing a file dialog, so the server
@@ -99,9 +110,8 @@ const TOOL_TIMEOUT_OVERRIDES: Partial<Record<string, number>> = {
   add_custom_app: 90_000,
 };
 
-// classifyConfirmation moved to i18n/confirmation.ts (per-language
-// YES_WORDS/NO_WORDS) — still the same deliberately-simple keyword matching,
-// not another LLM call, and unclear still defaults to "no" at the call site.
+// Only a complete affirmative reply can authorize the pending action.
+// The deterministic classifier lives in i18n/confirmation.ts.
 
 interface PendingCall {
   resolve: (result: ToolResult) => void;
@@ -121,8 +131,6 @@ export class Session {
   // grows the heap until the whole process is OOM-killed (taking every user down with it).
   private audioBytes = 0;
   private audioOverflow = false;
-  // Set by client_hello: this client build can play server-synthesized speech.
-  private supportsServerAudio = false;
   // Optional features announced by this client build (client_hello), e.g. "pc_agent".
   private clientFeatures: string[] = [];
   // Karvix 2 PC agent: at most one task per connection; it can span turns while it waits for an answer.
@@ -136,6 +144,8 @@ export class Session {
   // a stale "yes" after a reconnect is treated as a fresh, contextless
   // utterance rather than an accidental confirmation — never a safety issue.
   private pendingConfirmation?: { name: string; args: unknown };
+  private approval?: { started: number; language: string; timer: NodeJS.Timeout };
+  private expiredReply?: { language: string; close?: { name: string; args: { app: string } } };
   // Computer-use automation (see server/src/automation/runner.ts) — a task can
   // span many turns whenever a high-risk step needs its own fresh spoken
   // confirmation. All three are in-memory, same lost-on-disconnect precedent
@@ -151,6 +161,8 @@ export class Session {
   // the socket closes mid-turn — see handleDisconnect() below.
   private cancelRequested = false;
   private currentTaskId?: string;
+  // True once a set_reminder with exact proof ran in the current turn (see docs/plans/2026-12-23-corrected-append-reminder.md).
+  private reminderVerifiedThisTurn = false;
 
   private constructor(
     private readonly ws: WebSocket,
@@ -161,7 +173,9 @@ export class Session {
     // (see auth/routes.ts's /me/language), not a device capability. Drives
     // Whisper's STT language, the LLM's response-language directive, and
     // the confirmation classifier's YES_WORDS/NO_WORDS (see i18n/).
-    private readonly language: string,
+    // Mutable: refreshed from the database at the start of every turn (see
+    // refreshLanguage), so a Settings change applies without reconnecting.
+    private language: string,
     conversationId?: string
   ) {
     this.conversationId = conversationId ?? uuid();
@@ -228,28 +242,42 @@ export class Session {
         this.activeAutomation?.handleActionResult(msg.taskId, msg.result.ok, msg.result.message);
         return;
       case "automation_cancel":
-        this.activeAutomation?.handleCancel(msg.taskId);
+        if (this.activeAutomation && this.activeAutomation.id === msg.taskId) this.cancelTurn();
         return;
       case "task_cancel":
-        this.cancelRequested = true;
-        this.cancelAgent();
+        this.cancelTurn();
         return;
       case "client_hello":
-        this.supportsServerAudio = msg.features.includes("assistant_audio");
         // Only features we know. This list is merged into the tool-offer capabilities, so an arbitrary string from a client
         // must never be able to add itself.
+        if (this.clientFeatures.includes("screen_ok") && !msg.features.includes("screen_ok")) {
+          if (this.activeAutomation || this.activeAgent || this.pendingConfirmation?.name === "computer_use_task") this.cancelTurn();
+        }
         this.clientFeatures = msg.features.filter((f) => KNOWN_CLIENT_FEATURES.has(f));
         return;
       case "agent_response":
         if (this.activeAgent && msg.taskId === this.activeAgent.id) this.agentDevice?.handleResponse(msg.requestId, msg.result);
         return;
       case "agent_cancel":
-        if (this.activeAgent && msg.taskId === this.activeAgent.id) this.cancelAgent();
+        if (this.activeAgent && msg.taskId === this.activeAgent.id) this.cancelTurn();
         return;
     }
   }
 
   private async resumeFrom(conversationId: string): Promise<void> {
+    if (conversationId !== this.conversationId) {
+      // Only the owner may resume a conversation: a guessed id must never attach this session to someone else's data.
+      try {
+        const owned = await db.conversation.findFirst({ where: { id: conversationId, userId: this.userId }, select: { id: true } });
+        if (!owned) return;
+      } catch (err) {
+        console.error("[session] resume ownership lookup failed", err);
+        return;
+      }
+      this.expireApproval();
+      // The previous turn may still be waiting for its first model response.
+      this.cancelTurn({ keepExpiryNotice: true });
+    }
     this.conversationId = conversationId;
     const raw = await redis.get(conversationKey(this.userId, conversationId));
     if (raw) this.history = JSON.parse(raw) as ChatMessage[];
@@ -258,6 +286,7 @@ export class Session {
   // Called when the socket closes with tool calls still outstanding — resolves
   // them so nothing waits on a promise nobody will ever fulfill.
   handleDisconnect(): void {
+    this.clearApproval();
     // The client is gone: stop the in-flight loop at its next safe point instead of letting it
     // burn LLM calls and wait out a full tool timeout per step, and free any automation wait so
     // runTurn() can finish and release the user's turn lock.
@@ -301,7 +330,9 @@ export class Session {
   // The single path every spoken reply takes: text first (shown immediately), then — for clients that
   // support it and when TTS is configured — natural-voice audio chunks streamed in order.
   private speak(text: string): void {
-    const withAudio = this.supportsServerAudio && speech.enabled;
+    // Kokoro clients retain assistant_audio for screen permission compatibility.
+    const withAudio = this.clientFeatures.includes("assistant_audio")
+      && !this.clientFeatures.includes("local_tts") && speech.enabled;
     // replyId ties the audio chunks to this reply, so late chunks from a reply the user stopped can never
     // be played as the start of the next one.
     const replyId = uuid();
@@ -315,13 +346,57 @@ export class Session {
     if (this.ws.readyState === this.ws.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
+  /**
+   * Re-reads the user's language preference at the start of each turn. Settings writes it to the
+   * database (POST /me/language) while this session may already be connected; without this the new
+   * language only applied after a reconnect. A failed read keeps the last known language, so a
+   * database hiccup never fails the turn.
+   */
+  private async refreshLanguage(): Promise<void> {
+    try {
+      const row = await db.user.findUnique({ where: { id: this.userId }, select: { language: true } });
+      if (row?.language) this.language = row.language;
+    } catch (err) {
+      console.error("[session] language refresh failed; keeping previous language", err);
+    }
+  }
+
+  // Every turn is timed per stage; a watchdog names the stage when a turn runs long. Labels and milliseconds only.
+  private timer = new TurnTimer();
+
   private async runTurn(): Promise<void> {
     const audio = Buffer.concat(this.audioChunks);
     this.audioChunks = [];
     this.audioBytes = 0;
     if (audio.length === 0) return;
-
+    if (!tryAcquireUserLock(this.userId)) {
+      this.send({ type: "error", code: "internal", message: getMessages(this.language).turnInProgress });
+      return;
+    }
+    // Only the turn holding the lock owns its cancellation flag and timing.
     this.cancelRequested = false;
+    this.timer = new TurnTimer();
+    const timer = this.timer;
+    const watchdog = setInterval(() => {
+      if (timer.running().length) console.warn(`[turn] user=${this.userId.slice(0, 8)} still running: ${timer.format()}`);
+    }, 20_000);
+    try {
+      // Real bug, caught by the Electron fixture: an empty delta left every
+      // usage column except turn_count at zero, even after multiple model calls.
+      await collectTurnUsage(() => this.runTurnInner(audio), (delta) => {
+        void recordUsage(this.userId, delta).catch(() => console.warn("[usage] daily write failed"));
+      });
+    } finally {
+      clearInterval(watchdog);
+      console.log(`[turn] user=${this.userId.slice(0, 8)} ${timer.format()}`);
+      releaseUserLock(this.userId);
+    }
+  }
+
+  private async runTurnInner(audio: Buffer): Promise<void> {
+    await this.refreshLanguage();
+    if (this.cancelRequested) return;
+    this.reminderVerifiedThisTurn = false;
     this.history = trimHistory(this.history);
     const messages = getMessages(this.language);
     // Phase 1 slice 2: one Task per runTurn() call, created once a real
@@ -332,29 +407,26 @@ export class Session {
     let taskId: string | undefined;
     let taskStepCounter = 0;
     let taskFinalStatus: TaskStatus = "completed";
+    // Each write resolves true/false. A turn is only closed as "completed" after every write has
+    // landed; a lost row could be the failure that proves it was not (see the happy path below).
+    const stepWrites: Promise<boolean>[] = [];
     const recordTaskStep = (kind: TaskStepKind, toolName?: string, result?: ToolResult) => {
+      // The tool loop only records an ok set_reminder after exact proof (an unverified one is rewritten to a failure first).
+      if (toolName === "set_reminder" && result?.ok === true) this.reminderVerifiedThisTurn = true;
       if (!taskId) return;
-      void appendTaskStep(taskId, taskStepCounter++, {
+      stepWrites.push(appendTaskStep(taskId, taskStepCounter++, {
         kind,
         toolName,
         resultOk: result?.ok,
         resultMessage: result?.message,
-      }).catch((err) => console.error("[session] appendTaskStep failed", err));
+      }).then(() => true, (err) => { console.error("[session] appendTaskStep failed", err); return false; }));
     };
 
-    if (!tryAcquireUserLock(this.userId)) {
-      this.send({
-        type: "error",
-        code: "internal",
-        message: messages.turnInProgress,
-      });
-      return;
-    }
-
     try {
+      const endLimits = this.timer.start("limits");
       const { apiKey, isByok } = await resolveGroqKey(this.userId);
 
-      const turnCheck = await checkAndConsumeTurn(this.userId, isByok);
+      const turnCheck = await checkAndConsumeTurn(this.userId, isByok).finally(endLimits);
       if (!turnCheck.allowed) {
         this.send({
           type: "error",
@@ -366,8 +438,18 @@ export class Session {
 
       let transcript: string;
       try {
-        transcript = await transcribeAudio(apiKey, audio, this.language);
+        const endStt = this.timer.start("stt");
+        try {
+          const pendingApproval = Boolean(this.pendingConfirmation || this.pendingAutomationConfirm || this.activeAgent?.waiting === "confirm");
+          transcript = await transcribeAudio(apiKey, audio, this.language, {
+            allowTimeoutRecovery: !pendingApproval,
+            isCancelled: () => this.cancelRequested,
+          });
+        } finally {
+          endStt();
+        }
       } catch (err) {
+        if (this.cancelRequested) return;
         // Distinct from the LLM-loop catch below: a genuinely corrupted/silent
         // recording (or Groq being rate-limited on the STT call specifically)
         // is a different failure than the LLM mishandling a valid transcript,
@@ -406,6 +488,7 @@ export class Session {
       // also catches the non-empty-but-content-free case (Whisper
       // hallucinating "." or a stray letter on near-silent audio) that a
       // plain `!transcript` check misses — see stt.ts.
+      if (this.cancelRequested) return;
       if (!transcript || isTrivialTranscript(transcript)) {
         this.send({ type: "error", code: "stt_failed", message: messages.sttEmptyError });
         return;
@@ -414,17 +497,46 @@ export class Session {
       this.send({ type: "transcript", text: transcript });
       this.history.push({ role: "user", content: transcript });
 
-      // Durable persistence (Phase 2) — best-effort, never blocks the turn.
-      const userMessageId = await appendMessage(this.conversationId, "user", transcript).catch((err) => {
-        console.error("[session] appendMessage(user) failed", err);
-        return undefined;
+      // Memory lookup starts now and is awaited only where its result is used, so it overlaps the saves below
+      // (measured 2026-12-12: saving + memory + limits were about half of a 7 s turn). It catches its own errors.
+      const endMemory = this.timer.start("memory");
+      const memoryPromise = findRelevantMemories(this.userId, transcript).finally(endMemory).catch((err) => {
+        console.error("[session] findRelevantMemories failed", err);
+        return [] as RelevantMemory[];
       });
 
-      taskId = await createTask(this.userId, this.deviceId, this.conversationId, transcript).catch((err) => {
-        console.error("[session] createTask failed", err);
-        return undefined;
-      });
+      // Durable persistence (Phase 2) — best-effort, never blocks the turn. The two writes do not depend on each
+      // other, so they run together.
+      const endPersist = this.timer.start("persist");
+      const [userMessageId, createdTaskId] = await Promise.all([
+        appendMessage(this.conversationId, "user", transcript).catch((err) => {
+          console.error("[session] appendMessage(user) failed", err);
+          return undefined;
+        }),
+        createTask(this.userId, this.deviceId, this.conversationId, transcript).catch((err) => {
+          console.error("[session] createTask failed", err);
+          return undefined;
+        }),
+      ]).finally(endPersist);
+      taskId = createdTaskId;
       this.currentTaskId = taskId;
+
+      // Recheck after transcription and storage. Timers may be delayed by a busy event loop.
+      if (this.approval) {
+        const age = Date.now() - this.approval.started;
+        if (age < 0 || age >= APPROVAL_WINDOW_MS || this.approval.language !== this.language) this.expireApproval();
+        else this.clearApproval();
+      }
+      const expired = this.expiredReply;
+      this.expiredReply = undefined;
+      if (expired && (classifyConfirmation(transcript, this.language, expired.close) === "yes" ||
+          classifyConfirmation(transcript, expired.language, expired.close) === "yes")) {
+        await this.speakAndEndTurn(messages.approvalExpired);
+        if (taskId) void completeTask(taskId, "cancelled").catch(err => console.error("[session] completeTask failed", err));
+        this.currentTaskId = undefined;
+        await this.finishTurnEarly();
+        return;
+      }
 
       // This turn's transcript is the answer to a question asked last turn,
       // not a new request — resolve it before anything else.
@@ -446,13 +558,34 @@ export class Session {
       // Karvix 2 PC agent waiting on the user: this transcript is its answer (a yes/no for a risky step,
       // or the reply to its question). Same "fresh, self-contained tool_calls/tool pair" discipline as
       // the other pauses — the original pc_task call was already answered with a placeholder.
+      // V4a (docs/plans/2026-12-20-daily-workflow-preview-correct.md): only an exact yes approves the previewed
+      // action. Anything else ends the task here. The planner never sees the words (they may be a correction, a
+      // stop, or background speech), so one correction can never produce a write from the planner AND a second one
+      // from the main model. A recognized standalone append correction gets one fresh runner. Other replies
+      // fall through to the main model with the transcript already in history.
+      const declined = this.activeAgent?.waiting === "confirm" && classifyConfirmation(transcript, this.language) !== "yes";
       if (this.activeAgent?.waiting) {
         const runner = this.activeAgent;
-        const outcome =
-          runner.waiting === "confirm"
-            ? await runner.resumeWithConfirmation(classifyConfirmation(transcript, this.language) === "yes")
-            : await runner.resumeWithAnswer(transcript);
-        const result = this.agentOutcomeToResult(outcome);
+        const correctedAppend = declined ? runner.correctedAppend(transcript) : undefined;
+        // A short reply that is not a yes or a recognized correction is a decline (it holds a no-word) or a misheard approval
+        // ("Yaso.", "Yeah, so."), never a new goal. See shortFileApprovalReply.
+        const shortReply = declined && runner.waitingOnWritePreview && !correctedAppend ? shortFileApprovalReply(transcript, this.language) : undefined;
+        const plainDecline = (declined && isPlainDecline(transcript, this.language)) || shortReply === "decline";
+        const unclearFileApproval = shortReply === "unclear";
+        let outcome: AgentOutcome | undefined;
+        let result: ToolResult;
+        if (declined) {
+          this.cancelAgent();
+          // Same notice expireApproval sends: the desktop clears its active task id and any pending write snapshot.
+          this.send({ type: "agent_status", taskId: runner.id, state: "ended", ok: false });
+          result = { ok: false, message: "That step was not approved and nothing was done." };
+        } else {
+          outcome =
+            runner.waiting === "confirm"
+              ? await runner.resumeWithConfirmation(true)
+              : await runner.resumeWithAnswer(transcript);
+          result = this.agentOutcomeToResult(outcome);
+        }
         const callId = uuid();
         this.history.push({
           role: "assistant",
@@ -461,10 +594,42 @@ export class Session {
         });
         this.history.push({ role: "tool", tool_call_id: callId, content: JSON.stringify(result) });
         recordTaskStep("server_tool", "pc_task", result);
+        if (outcome?.kind === "failed" && outcome.code) {
+          await this.speakAndEndTurn(result.message);
+          if (taskId) void completeTask(taskId, "failed").catch(err => console.error("[session] completeTask failed", err));
+          this.currentTaskId = undefined;
+          await this.finishTurnEarly();
+          return;
+        }
+        if (plainDecline || unclearFileApproval) {
+          // A single unrecognized word during file approval isn't a new goal. The old preview is already gone.
+          await this.speakAndEndTurn(plainDecline ? messages.approvalDeclined : messages.fileApprovalUnclear);
+          if (taskId) void completeTask(taskId, "cancelled").catch(err => console.error("[session] completeTask failed", err));
+          this.currentTaskId = undefined;
+          await this.finishTurnEarly();
+          return;
+        }
+        if (correctedAppend) {
+          result = this.clientFeatures.includes("pc_agent") && this.clientFeatures.includes("write_preview")
+            ? await this.runAgent("Append to the corrected note", scriptedAppend(correctedAppend), { appendOnly: true, standaloneAppend: true, withReminder: runner.withReminder })
+            : { ok: false, message: messages.approvalDeclined };
+          recordTaskStep("server_tool", "pc_task", result);
+        }
         const pauseWith = (result.data as { speakAndPause?: string } | undefined)?.speakAndPause;
         if (pauseWith) {
-          await this.speakAndEndTurn(pauseWith);
+          await this.speakAndEndTurn(pauseWith, (result.data as { speakAndPauseStored?: string }).speakAndPauseStored);
           if (taskId) void completeTask(taskId, "paused").catch((err) => console.error("[session] completeTask failed", err));
+          this.currentTaskId = undefined;
+          await this.finishTurnEarly();
+          return;
+        }
+        if (correctedAppend || (runner.standaloneAppend && !declined)) {
+          // A corrected append of a combined request never sets the reminder: say so (the original task, not this
+          // one, was started with it). `withReminder` is false when a verified reminder was already set earlier.
+          const reminderNote = runner.standaloneAppend && runner.withReminder && result.ok ? ` ${messages.appendReminderNotSet}` : "";
+          await this.speakAndEndTurn(`${result.message}${reminderNote}`);
+          if (taskId) void completeTask(taskId, this.cancelRequested ? "cancelled" : result.ok ? "completed" : "failed")
+            .catch((err) => console.error("[session] completeTask failed", err));
           this.currentTaskId = undefined;
           await this.finishTurnEarly();
           return;
@@ -475,7 +640,7 @@ export class Session {
       if (this.pendingConfirmation) {
         const pending = this.pendingConfirmation;
         this.pendingConfirmation = undefined;
-        if (classifyConfirmation(transcript, this.language) === "yes") {
+        if (classifyConfirmation(transcript, this.language, pending) === "yes") {
           const callId = uuid();
           this.history.push({
             role: "assistant",
@@ -536,11 +701,9 @@ export class Session {
         }
       }
 
-      const relevantMemories = await findRelevantMemories(this.userId, transcript).catch((err) => {
-        console.error("[session] findRelevantMemories failed", err);
-        return [] as RelevantMemory[];
-      });
+      const relevantMemories = await memoryPromise;
       this.history[0] = { role: "system", content: buildSystemPrompt(relevantMemories, this.language) };
+      const requireWritePreview = this.clientFeatures.includes("write_preview");
 
       // Phase 1 slice 3: the tool-calling loop itself now lives in
       // ../toolLoop.ts, extracted specifically so it's callable independent
@@ -554,18 +717,29 @@ export class Session {
         conversationId: this.conversationId,
         history: this.history,
         userMessageId,
-        dispatchToolCall: (callId, name, args) => this.dispatchToolCall(callId, name, args),
-        handleServerTool: (name, args, sourceMessageId) => this.handleServerTool(name, args, sourceMessageId),
-        speakAndEndTurn: (text) => this.speakAndEndTurn(text),
+        dispatchToolCall: ledgerDispatch((callId, name, args) => this.dispatchToolCall(callId, name, args), this.ledgerCtx()),
+        stage: (label) => this.timer.start(label),
+        runScript: (script) => this.startScripted(script),
+        handleServerTool: (name, args, sourceMessageId) => this.handleServerTool(name, args, sourceMessageId, transcript, requireWritePreview),
+        speakAndEndTurn: (text, pending, stored) => {
+          if (pending && !this.cancelRequested) this.pendingConfirmation = pending;
+          return this.speakAndEndTurn(text, stored);
+        },
         recordTaskStep,
         send: (msg) => (msg.type === "assistant_text" ? this.speak(msg.text) : this.send(msg)),
         isCancelled: () => this.cancelRequested,
       });
-      this.pendingConfirmation = loopResult.pendingConfirmation;
-      taskFinalStatus =
-        loopResult.outcome === "paused" ? "paused" : loopResult.outcome === "cancelled" ? "cancelled" : "completed";
+      console.log(`[turn] user=${this.userId.slice(0, 8)} loop outcome=${loopResult.outcome}`);
+      taskFinalStatus = loopResult.outcome;
 
-      if (taskId) void completeTask(taskId, taskFinalStatus).catch((err) => console.error("[session] completeTask failed", err));
+      if (taskId) {
+        // Off the turn's critical path: wait for the step rows, and downgrade to "failed" if any was
+        // lost, so Activity can say "unknown" or "partly" instead of an unproven "completed".
+        const closingTaskId = taskId;
+        void Promise.all(stepWrites)
+          .then((landed) => completeTask(closingTaskId, landed.every(Boolean) ? taskFinalStatus : "failed"))
+          .catch((err) => console.error("[session] completeTask failed", err));
+      }
       this.currentTaskId = undefined;
       await this.finishTurnEarly();
     } catch (err) {
@@ -582,8 +756,6 @@ export class Session {
       console.error("[session] turn failed", err);
       if (taskId) void completeTask(taskId, "failed").catch((e) => console.error("[session] completeTask failed", e));
       this.currentTaskId = undefined;
-    } finally {
-      releaseUserLock(this.userId);
     }
   }
 
@@ -591,28 +763,86 @@ export class Session {
   // step> — go ahead?" prompts: speak a deterministic line directly (no extra
   // LLM call, same reasoning as the existing awaitingConfirmation prompt) and
   // let the turn end there rather than letting the main LLM chat over it.
-  private async speakAndEndTurn(text: string): Promise<void> {
-    this.history.push({ role: "assistant", content: text });
+  // `stored` (optional) is what history and the database keep when the spoken text holds untrusted excerpt text.
+  private async speakAndEndTurn(text: string, stored?: string): Promise<void> {
+    if (this.cancelRequested) return;
+    if (this.pendingConfirmation || this.pendingAutomationConfirm || this.activeAgent?.waiting === "confirm") {
+      this.clearApproval();
+      const timer = setTimeout(() => this.expireApproval(), APPROVAL_WINDOW_MS);
+      timer.unref();
+      this.approval = { started: Date.now(), language: this.language, timer };
+    }
+    const kept = stored ?? text;
+    this.history.push({ role: "assistant", content: kept });
     this.speak(text);
-    await appendMessage(this.conversationId, "assistant", text).catch((err) =>
+    await appendMessage(this.conversationId, "assistant", kept).catch((err) =>
       console.error("[session] appendMessage(assistant) failed", err)
     );
   }
 
   private async finishTurnEarly(): Promise<void> {
     await this.persist();
-    recordUsage(this.userId, {}).catch(() => {});
+    markTurnComplete();
   }
 
-  // Kicks off a computer-use task right after the user confirmed the initial
-  // "this lets me click/type on your screen" gate. Runs until the task
-  // finishes, needs a fresh spoken confirmation for a high-risk step, or hits
-  // its step/time budget — see automation/runner.ts.
+  private clearApproval(): void {
+    if (this.approval) clearTimeout(this.approval.timer);
+    this.approval = undefined;
+    this.expiredReply = undefined;
+  }
+
+  private expireApproval(): void {
+    if (!this.approval) return;
+    const { language } = this.approval;
+    this.clearApproval();
+    // Keep only the classifier context for "yes, close it". Never retain a runnable request.
+    const pending = this.pendingConfirmation;
+    const app = pending?.name === "close_app" ? z.object({ app: z.string().max(100) }).safeParse(pending.args) : undefined;
+    this.expiredReply = { language, close: app?.success ? { name: "close_app", args: app.data } : undefined };
+    this.pendingConfirmation = undefined;
+    if (this.pendingAutomationConfirm) this.stopAutomation();
+    if (this.activeAgent?.waiting === "confirm") {
+      const taskId = this.activeAgent.id;
+      this.cancelAgent();
+      this.send({ type: "agent_status", taskId, state: "ended", ok: false, text: getMessages(language).approvalExpired });
+    }
+  }
+
+  private cancelTurn(options?: { keepExpiryNotice: boolean }): void {
+    if (!options?.keepExpiryNotice) this.clearApproval();
+    this.cancelRequested = true;
+    this.audioChunks = [];
+    this.audioBytes = 0;
+    this.audioOverflow = false;
+    this.pendingConfirmation = undefined;
+    this.stopAutomation();
+    this.cancelAgent();
+    for (const id of this.pendingCalls.keys()) {
+      this.resolveToolCall(id, { ok: false, message: "Stopped waiting. Device outcome unknown." });
+    }
+  }
+
+  private stopAutomation(): void {
+    const runner = this.activeAutomation;
+    if (!runner) return;
+    runner.handleCancel(runner.id);
+    // A paused runner has no active loop to emit the terminal event.
+    if (this.pendingAutomationConfirm) {
+      this.pendingAutomationConfirm = false;
+      this.pendingAutomationConfirmText = undefined;
+      this.activeAutomation = undefined;
+      this.send({ type: "automation_stop", taskId: runner.id });
+    }
+  }
+
   private async startAutomation(args: unknown): Promise<ToolResult> {
     const messages = getMessages(this.language);
     const parsed = z.object({ goal: z.string().min(3) }).safeParse(args);
     if (!parsed.success) return { ok: false, message: "Couldn't understand what to automate." };
     const { apiKey } = await resolveGroqKey(this.userId);
+    if (this.cancelRequested || (this.clientFeatures.includes("assistant_audio") && !this.clientFeatures.includes("screen_ok"))) {
+      return { ok: false, message: "Screen task cancelled." };
+    }
     const runner = new AutomationRunner(this.userId, this.deviceId, parsed.data.goal, apiKey, (msg) => this.send(msg));
     this.activeAutomation = runner;
     return this.driveAutomation(runner.run("start"), messages);
@@ -635,7 +865,7 @@ export class Session {
     if (outcome.kind === "needs_confirmation") {
       this.pendingAutomationConfirm = true;
       this.pendingAutomationConfirmText = messages.automationConfirmAction(outcome.description);
-      return { ok: false, message: messages.waitingForConfirmation };
+      return { ok: false, message: messages.waitingForConfirmation, data: { speakAndPause: this.pendingAutomationConfirmText } };
     }
     this.activeAutomation = undefined;
     return { ok: true, message: outcome.summary };
@@ -646,25 +876,68 @@ export class Session {
   // give the client anything to execute. Unlike dispatchToolCall, this resolves
   // synchronously within the same turn.
   private cancelAgent(): void {
+    const wasWaiting = this.activeAgent?.waiting;
     this.activeAgent?.cancel();
     this.agentDevice?.abort("task cancelled");
+    if (wasWaiting) {
+      this.activeAgent = undefined;
+      this.agentDevice = undefined;
+    }
   }
 
-  private async startAgent(args: unknown): Promise<ToolResult> {
-    const parsed = z.object({ goal: z.string().min(2).max(2000) }).safeParse(args);
-    if (!parsed.success) return { ok: false, message: "I didn't get what to do on the computer." };
-    this.cancelAgent(); // one task at a time
-    const selected = await selectPlanner(this.userId);
-    const allowance = await checkAndConsumePcTask(this.userId, selected.usesOwnKey).catch(() => ({ allowed: true, remaining: 0 }));
-    if (!allowance.allowed) return { ok: false, message: getMessages(this.language).pcTaskLimitReached(env.pcTaskDailyCap) };
+  // A fixed key script (plain browser command): no model, no daily quota, same device-side guards and the same spoken
+  // confirmation for risky shortcuts (the runner's safety gate still applies to the hotkey).
+  private async startScripted(script: BrowserScript): Promise<ToolResult> {
+    this.cancelAgent();
     const taskId = uuid();
     const device = new WsAgentDevice(taskId, (m) => this.send(m));
     const runner = new AgentRunner({
       id: taskId,
-      goal: parsed.data.goal,
+      goal: `Press ${script.label} in Chrome`,
       language: this.language,
       device,
-      planner: selected.planner,
+      planner: new ScriptedPlanner(script.keys, script.label),
+      screenForbidden: true, // a key script never needs the screen
+      onStatus: (s) => this.send({ type: "agent_status", taskId, ...s }),
+    });
+    this.activeAgent = runner;
+    this.agentDevice = device;
+    return this.agentOutcomeToResult(await runner.start());
+  }
+
+  private async startAgent(args: unknown, transcript?: string, requireWritePreview = false): Promise<ToolResult> {
+    const parsed = z.object({ goal: z.string().min(2).max(2000) }).safeParse(args);
+    if (!parsed.success) return { ok: false, message: "I didn't get what to do on the computer." };
+    // Named system folders are refused before any planning (docs/testing/EVIDENCE.md, 2026-12-12, P6).
+    if (goalTargetsSystemLocation(parsed.data.goal)) return { ok: false, message: getMessages(this.language).systemLocationRefused };
+    this.cancelAgent(); // one task at a time
+    const selected = await selectPlanner(this.userId);
+    const allowance = await pcTaskAllowanceOrRefuse(() => checkAndConsumePcTask(this.userId, selected.usesOwnKey));
+    if (this.cancelRequested) return { ok: false, message: "Task cancelled." };
+    if (!allowance.allowed) return { ok: false, message: getMessages(this.language).pcTaskLimitReached(env.pcTaskDailyCap) };
+    if (requireWritePreview && (!this.clientFeatures.includes("pc_agent") || !this.clientFeatures.includes("write_preview"))) {
+      return { ok: false, message: getMessages(this.language).approvalDeclined, data: { code: "write_preview_unavailable" } };
+    }
+    // The combined "add … to notes.txt on my desktop and remind me …" form gets the same append-only planner: its note half must
+    // never become an overwrite the user is asked to approve (V4 hosted regression, 2026-12-23).
+    const appendOnly = this.clientFeatures.includes("write_preview")
+      && (isStandaloneDesktopAppend(transcript ?? "", this.language) || isDesktopAppendWithReminder(transcript ?? "", this.language));
+    const withReminder = this.language === "en" && isDesktopAppendWithReminder(transcript ?? "", this.language) && !this.reminderVerifiedThisTurn;
+    return this.runAgent(parsed.data.goal, selected.planner, { appendOnly, withReminder });
+  }
+
+  private async runAgent(goal: string, planner: Planner, options: { appendOnly?: boolean; standaloneAppend?: boolean; withReminder?: boolean }): Promise<ToolResult> {
+    const taskId = uuid();
+    const device = new WsAgentDevice(taskId, (m) => this.send(m));
+    const runner = new AgentRunner({
+      id: taskId,
+      goal,
+      language: this.language,
+      device: withStepLedger(device, this.ledgerCtx()),
+      planner,
+      ...options,
+      screenForbidden: this.clientFeatures.includes("assistant_audio") && !this.clientFeatures.includes("screen_ok"),
+      writePreview: options.standaloneAppend === true || this.clientFeatures.includes("write_preview"),
       onStatus: (s) => this.send({ type: "agent_status", taskId, ...s }),
     });
     this.activeAgent = runner;
@@ -677,21 +950,22 @@ export class Session {
   private agentOutcomeToResult(outcome: AgentOutcome): ToolResult {
     if (outcome.kind === "ask" || outcome.kind === "confirm") {
       const spoken = outcome.kind === "ask" ? outcome.question : outcome.prompt;
-      return { ok: true, message: "Paused — waiting for the user's reply.", data: { speakAndPause: spoken } };
+      const stored = outcome.kind === "confirm" ? outcome.stored : undefined;
+      return { ok: true, message: "Paused — waiting for the user's reply.", data: { speakAndPause: spoken, ...(stored ? { speakAndPauseStored: stored } : {}) } };
     }
     this.activeAgent = undefined;
     this.agentDevice = undefined;
     // The summary is planner prose that may paraphrase page/file text — keep it short before it re-enters the main model's
     // context (tools there stay gated either way).
     const brief = (t: string) => t.replace(/[\u0000-\u001f]+/g, " ").slice(0, 400);
-    if (outcome.kind === "done") return { ok: true, message: brief(outcome.summary) };
-    if (outcome.kind === "failed") return { ok: false, message: brief(outcome.reason) };
+    if (outcome.kind === "done") return { ok: true, message: brief(outcome.summary), ...((outcome.verifiedWrites || outcome.alreadyWrites) && { data: { ...(outcome.verifiedWrites && { verifiedWrites: outcome.verifiedWrites }), ...(outcome.alreadyWrites && { alreadyWrites: outcome.alreadyWrites }) } }) };
+    if (outcome.kind === "failed") return { ok: false, message: brief(outcome.reason), ...(outcome.code && { data: { code: outcome.code } }) };
     return { ok: false, message: "Stopped." };
   }
 
-  private async handleServerTool(name: string, args: unknown, sourceMessageId?: string): Promise<ToolResult> {
+  private async handleServerTool(name: string, args: unknown, sourceMessageId?: string, transcript?: string, requireWritePreview?: boolean): Promise<ToolResult> {
     const messages = getMessages(this.language);
-    if (name === "pc_task") return this.startAgent(args);
+    if (name === "pc_task") return this.startAgent(args, transcript, requireWritePreview);
     if (name === "remember_preference") {
       const parsed = z.object({ fact: z.string().min(3) }).safeParse(args);
       if (!parsed.success) return { ok: false, message: messages.factNotSaved };
@@ -704,6 +978,10 @@ export class Session {
       }
     }
     return { ok: false, message: `Unknown server tool "${name}".` };
+  }
+
+  private ledgerCtx() {
+    return { userId: this.userId, conversationId: this.conversationId, getTaskId: () => this.currentTaskId };
   }
 
   private dispatchToolCall(callId: string, name: string, args: unknown): Promise<ToolResult> {
@@ -733,12 +1011,20 @@ export class Session {
                 db.toolInvocation
                   .update({
                     where: { id: invocation.id },
-                    data: { status: result.ok ? "success" : "error", result: result as object, completedAt: new Date() },
+                    data: {
+                      status: (name === "set_reminder" ? verifiedReminder(result) : result.ok) ? "success" : "error",
+                      result: result as object,
+                      completedAt: new Date(),
+                    },
                   })
                   .catch(() => {});
               },
             });
 
+            if (this.cancelRequested) {
+              this.resolveToolCall(callId, { ok: false, message: "Task cancelled." });
+              return;
+            }
             this.send({ type: "tool_call", callId, name, args });
           })
       )

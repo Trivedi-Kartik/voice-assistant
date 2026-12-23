@@ -1,4 +1,7 @@
 import type { ServerMessage, ToolResult } from "./protocol.js";
+import { randomUUID } from "node:crypto";
+import { directCommand, directReply } from "./directCommand.js";
+import { TOOL_DEFINITIONS } from "./tools/toolDefinitions.js";
 import { runLlmStep, type ChatMessage } from "./llm.js";
 import {
   toolSchemasForCapabilities,
@@ -11,10 +14,13 @@ import {
   CONFIRMATION_PROMPTS,
 } from "./tools/schemas.js";
 import { TOOL_NAMES } from "./tools/toolNames.js";
+import { browserControlScript, type BrowserScript } from "./agent/intents.js";
+import { isDesktopAppendWithReminder, isStandaloneDesktopAppend } from "./agent/desktopAppend.js";
 import { getMessages } from "./i18n/messages.js";
 import { getConfirmationPrompt } from "./i18n/confirmationPrompts.js";
 import { appendMessage } from "./memory/conversationStore.js";
 import type { TaskStepKind } from "./tasks/taskStore.js";
+import { outcomeFromToolResult, summarizeOutcomes, type OutcomeStep } from "./summary/outcomeSummary.js";
 
 // Extracted from ws/session.ts (Phase 1 slice 3 — see docs/IMPLEMENTATION_ROADMAP.md
 // and docs/TARGET_ARCHITECTURE.md §3). This is "the tool-calling loop" specifically —
@@ -72,12 +78,16 @@ export interface ToolLoopDeps {
   apiKey: string;
   language: string;
   capabilities: string[];
+  // Optional timing hook: stage("llm") returns a function to call when that stage ends (see ws/turnTimer.ts).
+  stage?: (label: string) => () => void;
+  // Runs a fixed key script in the user's Chrome (plain browser commands). No model is involved; see agent/scriptedPlanner.ts.
+  runScript?: (script: BrowserScript) => Promise<ToolResult>;
   conversationId: string;
   history: ChatMessage[]; // mutated in place — the same array Session holds
   userMessageId?: string;
   dispatchToolCall(callId: string, name: string, args: unknown): Promise<ToolResult>;
   handleServerTool(name: string, args: unknown, sourceMessageId?: string): Promise<ToolResult>;
-  speakAndEndTurn(text: string): Promise<void>;
+  speakAndEndTurn(text: string, pending?: ToolLoopResult["pendingConfirmation"], stored?: string): Promise<void>;
   recordTaskStep(kind: TaskStepKind, toolName?: string, result?: ToolResult): void;
   send(msg: ServerMessage): void;
   // Phase 1 slice 4: cooperative cancellation, checked at safe points between
@@ -88,8 +98,12 @@ export interface ToolLoopDeps {
   isCancelled(): boolean;
 }
 
+export function verifiedReminder(result: ToolResult): boolean {
+  return result.ok && (result.data as { reminderVerified?: unknown } | undefined)?.reminderVerified === true;
+}
+
 export interface ToolLoopResult {
-  outcome: "completed" | "paused" | "cancelled";
+  outcome: "completed" | "paused" | "cancelled" | "failed";
   // Only set when outcome is "paused" via the generic confirmation gate — the
   // caller (Session) is responsible for storing this as its own cross-turn
   // pendingConfirmation state; this function has no notion of "next turn."
@@ -99,27 +113,119 @@ export interface ToolLoopResult {
 export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
   const messages = getMessages(deps.language);
   const pcAgent = deps.capabilities.includes(PC_AGENT_FEATURE);
+  const screenOff = deps.capabilities.includes("assistant_audio") && !deps.capabilities.includes("screen_ok");
   const tools = [
     ...toolSchemasForCapabilities(deps.capabilities),
     ...SERVER_TOOL_SCHEMAS,
-    ...(pcAgent ? AGENT_TOOL_SCHEMAS : AUTOMATION_TOOL_SCHEMAS),
+    // computer_use_task stays for every client (it is the working path) EXCEPT one that has switched the screen permission off:
+    // it announces itself (assistant_audio) but not screen_ok, and must never be offered screenshots and clicks.
+    // Older clients send no features at all and keep the old behaviour. pc_task is added for beta clients.
+    ...(screenOff ? [] : AUTOMATION_TOOL_SCHEMAS),
+    ...(pcAgent ? AGENT_TOOL_SCHEMAS : []),
   ];
   let pendingConfirmation: { name: string; args: unknown } | undefined;
+  const outcomeSteps: OutcomeStep[] = []; // V4c-1: verified outcomes of this turn
+  const currentUser = deps.history.at(-1);
+  const previewRequest = pcAgent && deps.capabilities.includes("write_preview") && currentUser?.role === "user";
+  const standaloneAppend = previewRequest && isStandaloneDesktopAppend(currentUser.content, deps.language);
+  const needsNotePreview = standaloneAppend || (previewRequest && isDesktopAppendWithReminder(currentUser.content, deps.language));
+
+  if (deps.isCancelled()) return { outcome: "cancelled" };
+
+  // A resolved confirmation ends in a tool message. Never reinterpret the
+  // earlier user transcript as a fresh command or replay it on a device error.
+  const last = deps.history.at(-1);
+  const direct = deps.language === "en" && last?.role === "user" ? directCommand(last.content) : null;
+  if (direct && deps.capabilities.includes(direct.name) &&
+      TOOL_DEFINITIONS.some(t => t.id === direct.name && t.kind === "client" && t.riskLevel === "low") &&
+      !CONFIRMATION_PROMPTS[direct.name]) {
+    const end = deps.stage?.(`tool:${direct.name}`);
+    let result: ToolResult;
+    try {
+      result = await deps.dispatchToolCall(randomUUID(), direct.name, direct.args);
+    } finally {
+      end?.();
+    }
+    if (direct.name === "set_reminder" && !verifiedReminder(result)) {
+      result = { ok: false, message: messages.unverifiedReminder };
+    }
+    deps.recordTaskStep("tool_call", direct.name, result);
+    if (deps.isCancelled()) return { outcome: "cancelled" };
+    const spoken = directReply(direct, result.ok);
+    await deps.speakAndEndTurn(spoken);
+    deps.recordTaskStep("assistant_text", undefined, { ok: result.ok, message: spoken });
+    return { outcome: result.ok ? "completed" : "failed" };
+  }
+
+  // A plain browser command ("scroll down", "next tab") from a beta client runs a fixed key script: the model is not asked, and
+  // the reply is exactly what the key press returned, so the bot cannot claim "scrolled" without doing it.
+  if (pcAgent && deps.runScript) {
+    const lastUser = [...deps.history].reverse().find((m) => m.role === "user");
+    const script = typeof lastUser?.content === "string" ? browserControlScript(lastUser.content) : null;
+    if (script) {
+      const endScript = deps.stage?.("tool:browser_script");
+      let scriptResult: ToolResult;
+      try {
+        scriptResult = await deps.runScript(script);
+      } finally {
+        endScript?.();
+      }
+      // The desktop can stop the task while we wait for its action result.
+      if (deps.isCancelled()) return { outcome: "cancelled" };
+      const pauseWith = (scriptResult.data as { speakAndPause?: unknown } | undefined)?.speakAndPause;
+      if (typeof pauseWith === "string" && pauseWith) {
+        await deps.speakAndEndTurn(pauseWith);
+        return { outcome: "paused" };
+      }
+      const spoken = sanitizeAssistantText(scriptResult.message, deps.language);
+      deps.history.push({ role: "assistant", content: spoken });
+      deps.send({ type: "assistant_text", text: spoken });
+      await appendMessage(deps.conversationId, "assistant", spoken).catch((err) => console.error("[toolLoop] appendMessage(assistant) failed", err));
+      deps.recordTaskStep("assistant_text", undefined, { ok: scriptResult.ok, message: spoken });
+      return { outcome: "completed" };
+    }
+  }
 
   for (let step = 0; step < MAX_TOOL_LOOP_STEPS; step++) {
     if (deps.isCancelled()) return { outcome: "cancelled" };
 
     let assistantMessage, toolCalls;
     for (let leakAttempt = 0; ; leakAttempt++) {
-      ({ assistantMessage, toolCalls } = await runLlmStep(deps.apiKey, deps.history, tools));
+      const endLlm = deps.stage?.("llm");
+      try {
+        ({ assistantMessage, toolCalls } = await runLlmStep(deps.apiKey, deps.history, tools));
+      } finally {
+        endLlm?.();
+      }
+      if (deps.isCancelled()) return { outcome: "cancelled" };
       const leaked = toolCalls.length === 0 && looksLikeLeakedToolCall(assistantMessage.content);
       if (!leaked || leakAttempt >= MAX_LEAKED_CALL_RETRIES) break;
       console.warn(`[llm] retrying leaked tool-call-as-text (attempt ${leakAttempt + 1}/${MAX_LEAKED_CALL_RETRIES})`);
     }
+    if (step === 0 && needsNotePreview && toolCalls.length === 0 && /\bsay\s+["“'‘]?yes\b/i.test(assistantMessage.content)) {
+      // The model described an approval that the device never prepared. Keep that prose out of history.
+      const instructions = "The user requested a note append. Call pc_task once with the note part of the request, including its append mode and exact intended destination. Leave any reminder for a later step. Only the device can prepare an approval preview.";
+      const originalSystem = deps.history[0]?.role === "system" ? deps.history[0] : undefined;
+      const retryHistory: ChatMessage[] = [
+        { role: "system", content: originalSystem ? `${originalSystem.content}\n\n${instructions}` : instructions },
+        ...deps.history.slice(originalSystem ? 1 : 0),
+      ];
+      const endRetry = deps.stage?.("llm");
+      try {
+        ({ assistantMessage, toolCalls } = await runLlmStep(deps.apiKey, retryHistory, AGENT_TOOL_SCHEMAS.filter(tool => tool.function.name === "pc_task")));
+      } finally {
+        endRetry?.();
+      }
+      if (deps.isCancelled()) return { outcome: "cancelled" };
+      if (toolCalls.length !== 1 || toolCalls[0].name !== "pc_task") {
+        await deps.speakAndEndTurn("I couldn't prepare the note preview.");
+        return { outcome: "failed" };
+      }
+    }
     deps.history.push(assistantMessage);
 
     if (toolCalls.length === 0) {
-      const finalText = sanitizeAssistantText(assistantMessage.content, deps.language);
+      const finalText = summarizeOutcomes(outcomeSteps, deps.language) ?? sanitizeAssistantText(assistantMessage.content, deps.language);
       deps.send({ type: "assistant_text", text: finalText });
       await appendMessage(deps.conversationId, "assistant", finalText).catch((err) =>
         console.error("[toolLoop] appendMessage(assistant) failed", err)
@@ -128,8 +234,24 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
       return { outcome: "completed" };
     }
 
+    // The model API requires a result for every tool in the batch, even on early exit.
+    const skipRemaining = (from: number) => {
+      for (const skipped of toolCalls.slice(from)) {
+        deps.history.push({ role: "tool", tool_call_id: skipped.id, content: JSON.stringify({ ok: false, message: "Cancelled" }) });
+      }
+    };
     let awaitingConfirmation = false;
-    for (const call of toolCalls) {
+    for (const [index, call] of toolCalls.entries()) {
+      if (deps.isCancelled()) {
+        skipRemaining(index);
+        return { outcome: "cancelled" };
+      }
+      // A model can name any tool. With the screen permission switched off (the client announces itself but not screen_ok),
+      // computer_use_task is refused outright: no confirmation question, no screenshots.
+      if (call.name === "computer_use_task" && screenOff) {
+        deps.history.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ ok: false, message: "Screen access is switched off, so I can't do that by looking at the screen." }) });
+        continue;
+      }
       const confirmationPrompt = CONFIRMATION_PROMPTS[call.name];
       if (confirmationPrompt) {
         // Never dispatch a confirmation-gated tool immediately — always
@@ -150,23 +272,61 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
         continue;
       }
       // pc_task is only ever dispatched if it was actually offered to this client (a model can name any tool).
-      if (AGENT_TOOL_NAMES.has(call.name) && !pcAgent) {
+      if ((AGENT_TOOL_NAMES.has(call.name) && !pcAgent) ||
+          (call.name === "set_reminder" && !deps.capabilities.includes("set_reminder"))) {
         deps.history.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ ok: false, message: "That isn't available on this device." }) });
         continue;
       }
       const serverSide = SERVER_TOOL_NAMES.has(call.name) || AGENT_TOOL_NAMES.has(call.name);
-      const result = serverSide
-        ? await deps.handleServerTool(call.name, call.args, deps.userMessageId)
-        : await deps.dispatchToolCall(call.id, call.name, call.args);
+      const endTool = deps.stage?.(`tool:${call.name}`);
+      let result: ToolResult;
+      try {
+        result = serverSide
+          ? await deps.handleServerTool(call.name, call.args, deps.userMessageId)
+          : await deps.dispatchToolCall(call.id, call.name, call.args);
+      } finally {
+        endTool?.();
+      }
+      const outcomeStep = outcomeFromToolResult(call.name, result);
+      if (outcomeStep) outcomeSteps.push(outcomeStep);
+      if (call.name === "set_reminder") {
+        result = verifiedReminder(result)
+          ? { ok: true, message: "Reminder saved and verified." }
+          : { ok: false, message: messages.unverifiedReminder };
+      }
+      // A pause may carry a stored version of the question (the spoken one quotes untrusted text): the model and the
+      // database only ever see the stored one.
+      const pauseData = result.data as { speakAndPause?: unknown; speakAndPauseStored?: unknown } | undefined;
+      const storedPause = typeof pauseData?.speakAndPauseStored === "string" ? pauseData.speakAndPauseStored : undefined;
+      const spokenPause = typeof pauseData?.speakAndPause === "string" ? pauseData.speakAndPause : undefined;
+      if (storedPause) result = { ...result, data: { ...pauseData, speakAndPause: storedPause, speakAndPauseStored: undefined } };
       deps.history.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
       deps.recordTaskStep(serverSide ? "server_tool" : "tool_call", call.name, result);
+      const actionFailure = (result.data as { code?: unknown } | undefined)?.code;
+      const browserClosed = call.name === "pc_task" && actionFailure === "browser_closed";
+      if (!result.ok && (call.name === "set_reminder" ||
+          browserClosed || (call.name === "pc_task" && (actionFailure === "unverified_write" || actionFailure === "file_case_conflict" ||
+            actionFailure === "append_mode_rejected" || actionFailure === "write_preview_unavailable")))) {
+        skipRemaining(index + 1);
+        if (deps.isCancelled()) return { outcome: "cancelled" };
+        const summary = summarizeOutcomes(outcomeSteps, deps.language);
+        await deps.speakAndEndTurn(browserClosed && summary ? `${summary} ${result.message}` : summary ?? result.message);
+        return { outcome: "failed" };
+      }
       // A server tool can end the turn with a deterministic spoken question (the PC agent asking the user
       // something or asking for a confirmation); the answer arrives as the next voice turn.
-      const pauseWith = (result.data as { speakAndPause?: unknown } | undefined)?.speakAndPause;
+      const pauseWith = spokenPause ?? (result.data as { speakAndPause?: unknown } | undefined)?.speakAndPause;
       if (typeof pauseWith === "string" && pauseWith) {
-        if (deps.isCancelled()) return { outcome: "cancelled" };
-        await deps.speakAndEndTurn(pauseWith);
+        if (deps.isCancelled()) continue;
+        skipRemaining(index + 1);
+        await (storedPause ? deps.speakAndEndTurn(pauseWith, undefined, storedPause) : deps.speakAndEndTurn(pauseWith));
         return { outcome: "paused" };
+      }
+      if (standaloneAppend && outcomeStep?.kind === "note" && outcomeStep.status === "already") {
+        skipRemaining(index + 1);
+        if (deps.isCancelled()) return { outcome: "cancelled" };
+        await deps.speakAndEndTurn("That exact text was already added to the note.");
+        return { outcome: "completed" };
       }
     }
 
@@ -182,14 +342,13 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
       // an "ask, don't call the tool again" instruction. See
       // docs/ARCHITECTURE.md.
       const confirmText = getConfirmationPrompt(deps.language, pendingConfirmation!.name)!(pendingConfirmation!.args);
-      await deps.speakAndEndTurn(confirmText);
+      await deps.speakAndEndTurn(confirmText, pendingConfirmation);
       return { outcome: "paused", pendingConfirmation };
     }
   }
 
-  // Loop exhausted without an explicit break — matches existing behavior
-  // exactly: falls through with no reply ever sent. A known, documented gap
-  // (see docs/SYSTEM_AUDIT.md §3), not something this extraction silently
-  // "fixes" — that would be a behavior change, not a refactor.
-  return { outcome: "completed" };
+  // Loop exhausted without an explicit break: the model kept calling tools and never answered, so
+  // the user hears nothing (a known gap, docs/SYSTEM_AUDIT.md §3, deliberately not changed here).
+  // It is recorded as failed, not completed, so Activity never shows an unanswered turn as done.
+  return { outcome: "failed" };
 }

@@ -50,6 +50,246 @@ function makeDeps(overrides: Partial<ToolLoopDeps> = {}): ToolLoopDeps & {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(runLlmStep).mockReset(); // Discard queued replies after an intentional early exit.
+});
+
+describe("V4 hosted note approval without a tool", () => {
+  const phantom = "Add that text to the end of notes.txt? Say yes to confirm.";
+  const standalone = "In Notes.txt on my desktop, add eggs.";
+  const combined = "Add a line saying read the report to notes.txt on my desktop and remind me in 21 minutes to review the agenda.";
+  function noteDeps(content: string) {
+    return makeDeps({ capabilities: ["pc_agent", "write_preview", "set_reminder"], history: [{ role: "system", content: "system prompt" }, { role: "user", content }] });
+  }
+
+  it("retries the combined note through the real preview path and leaves the reminder pending", async () => {
+    const deps = noteDeps(combined);
+    const preview = "Add 16 bytes to notes.txt? Say yes to confirm.";
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmText(phantom))
+      .mockResolvedValueOnce(llmToolCalls([{ id: "note", name: "pc_task", args: { goal: "Append read the report to notes.txt" } }]));
+    vi.mocked(deps.handleServerTool).mockResolvedValue({ ok: true, message: "Paused", data: { speakAndPause: preview } });
+    expect(await runToolLoop(deps)).toEqual({ outcome: "paused" });
+    expect(vi.mocked(runLlmStep).mock.calls[1][2].map((tool) => tool.function.name)).toEqual(["pc_task"]);
+    expect(deps.speakAndEndTurn).toHaveBeenCalledExactlyOnceWith(preview);
+    expect(deps.dispatchToolCall).not.toHaveBeenCalled();
+    expect(JSON.stringify(deps.history)).not.toContain(phantom);
+  });
+
+  it("reports a verified duplicate without forwarding an approval or asking the model again", async () => {
+    const deps = noteDeps(standalone);
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmText(phantom))
+      .mockResolvedValueOnce(llmToolCalls([{ id: "note", name: "pc_task", args: { goal: "Append eggs to notes.txt" } }]));
+    vi.mocked(deps.handleServerTool).mockResolvedValue({ ok: true, message: "Verified", data: { alreadyWrites: ["~/Desktop/notes.txt"] } });
+    expect(await runToolLoop(deps)).toEqual({ outcome: "completed" });
+    expect(deps.speakAndEndTurn).toHaveBeenCalledExactlyOnceWith("That exact text was already added to the note.");
+    expect(runLlmStep).toHaveBeenCalledTimes(2);
+    expect(deps.dispatchToolCall).not.toHaveBeenCalled();
+  });
+
+  it.each([llmText(phantom), llmToolCalls([{ id: "other", name: "set_reminder", args: { text: "premature" } }])])(
+    "fails closed with a bounded retry when no usable PC task returns", async (second) => {
+      const deps = noteDeps(combined);
+      vi.mocked(runLlmStep).mockResolvedValueOnce(llmText(phantom)).mockResolvedValueOnce(second);
+      expect(await runToolLoop(deps)).toEqual({ outcome: "failed" });
+      expect(deps.speakAndEndTurn).toHaveBeenCalledExactlyOnceWith("I couldn't prepare the note preview.");
+      expect(deps.handleServerTool).not.toHaveBeenCalled();
+      expect(deps.dispatchToolCall).not.toHaveBeenCalled();
+      expect(deps.sent).toEqual([]);
+    });
+});
+
+describe("direct commands", () => {
+  it("dispatches once, records the result and never retries a device failure", async () => {
+    const deps = makeDeps({ capabilities: ["open_app"], history: [{ role: "user", content: "Open Chrome." }] });
+    const result = { ok: false, message: "Chrome is unavailable." };
+    vi.mocked(deps.dispatchToolCall).mockResolvedValue(result);
+    expect(await runToolLoop(deps)).toEqual({ outcome: "failed" });
+    expect(deps.dispatchToolCall).toHaveBeenCalledExactlyOnceWith(expect.any(String), "open_app", { app: "chrome" });
+    expect(deps.recordedSteps).toContainEqual({ kind: "tool_call", toolName: "open_app", result });
+    expect(deps.speakAndEndTurn).toHaveBeenCalledWith("I couldn't confirm the app opened. Please check before trying again.");
+    expect(runLlmStep).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing capability", "different language", "resolved confirmation"])("leaves %s to the normal loop", async (scenario) => {
+    const deps = makeDeps({
+      capabilities: scenario === "missing capability" ? [] : ["control_media"],
+      language: scenario === "different language" ? "hi" : "en",
+      history: [{ role: "user", content: "Volume up" }],
+    });
+    if (scenario === "resolved confirmation") deps.history.push({ role: "tool", content: "declined", tool_call_id: "old" });
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmText("ok"));
+    await runToolLoop(deps);
+    expect(deps.dispatchToolCall).not.toHaveBeenCalled();
+    expect(runLlmStep).toHaveBeenCalledOnce();
+  });
+
+  it("suppresses a late reply after Stop", async () => {
+    let stopped = false;
+    const deps = makeDeps({
+      capabilities: ["control_media"], history: [{ role: "user", content: "Volume up" }],
+      isCancelled: () => stopped,
+      dispatchToolCall: async () => { stopped = true; return { ok: true, message: "Done." }; },
+    });
+    expect(await runToolLoop(deps)).toEqual({ outcome: "cancelled" });
+    expect(deps.speakAndEndTurn).not.toHaveBeenCalled();
+    expect(runLlmStep).not.toHaveBeenCalled();
+  });
+});
+
+// docs/plans/2026-12-12-restore-computer-use-default.md: the old screen tool must stay available to every client;
+// pc_task is an addition for clients that opted into the beta (pc_agent), never a replacement.
+describe("tool offer for computer control", () => {
+  function offeredNames(capabilities: string[]): string[] {
+    const names: string[] = [];
+    vi.mocked(runLlmStep).mockImplementationOnce(async (_k, _m, tools) => {
+      names.push(...tools.map((t) => t.function.name));
+      return llmText("ok");
+    });
+    return names;
+  }
+
+  it("offers computer_use_task and not pc_task to a client without the beta", async () => {
+    const names = offeredNames([]);
+    await runToolLoop(makeDeps({ capabilities: [] }));
+    expect(names).toContain("computer_use_task");
+    expect(names).not.toContain("pc_task");
+  });
+
+  it("offers both computer_use_task and pc_task to a beta client (pc_agent), not instead of each other", async () => {
+    const names = offeredNames(["pc_agent"]);
+    await runToolLoop(makeDeps({ capabilities: ["pc_agent"] }));
+    expect(names).toContain("computer_use_task");
+    expect(names).toContain("pc_task");
+  });
+});
+
+describe("screen permission on the old computer-use path", () => {
+  beforeEach(() => vi.mocked(runLlmStep).mockReset());
+  it("asks for task confirmation before dispatching computer_use_task with screen_ok", async () => {
+    const args = { goal: "open calculator" };
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([{ id: "c1", name: "computer_use_task", args }]));
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmText("Done."));
+    const deps = makeDeps({ capabilities: ["assistant_audio", "screen_ok"] });
+    expect(await runToolLoop(deps)).toEqual({
+      outcome: "paused",
+      pendingConfirmation: { name: "computer_use_task", args },
+    });
+    expect(deps.speakAndEndTurn).toHaveBeenCalledWith(expect.stringContaining("Go ahead?"), { name: "computer_use_task", args });
+    expect(deps.handleServerTool).not.toHaveBeenCalled();
+    expect(deps.dispatchToolCall).not.toHaveBeenCalled();
+  });
+
+  it("still asks first for older clients (no screen_ok)", async () => {
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([{ id: "c2", name: "computer_use_task", args: { goal: "open calculator" } }]));
+    const deps = makeDeps({ capabilities: [] });
+    const result = await runToolLoop(deps);
+    expect(deps.handleServerTool).not.toHaveBeenCalledWith("computer_use_task", expect.anything(), expect.anything());
+    expect(result.outcome).toBe("paused");
+  });
+});
+
+// Found 2026-12-12 in the real window: with the screen permission OFF the model still chose computer_use_task (screenshots and
+// clicks) for "scroll down in Chrome". A user who switched the screen off must never be offered the screenshot route.
+describe("screen permission off: the screenshot route is not offered", () => {
+  beforeEach(() => vi.mocked(runLlmStep).mockReset());
+  const offeredFor = async (capabilities: string[]) => {
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmText("ok"));
+    await runToolLoop(makeDeps({ capabilities }));
+    return (vi.mocked(runLlmStep).mock.calls[0][2] as { function: { name: string } }[]).map((t) => t.function.name);
+  };
+
+  it("a current client without screen_ok (permission switched off) is not offered computer_use_task", async () => {
+    expect(await offeredFor(["assistant_audio"])).not.toContain("computer_use_task");
+    expect(await offeredFor(["assistant_audio", "pc_agent"])).not.toContain("computer_use_task");
+  });
+
+  it("a current client with screen_ok is still offered it", async () => {
+    expect(await offeredFor(["assistant_audio", "screen_ok"])).toContain("computer_use_task");
+  });
+
+  it("a computer_use_task call is refused outright (never confirmed or run) when the screen permission is off", async () => {
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([{ id: "c9", name: "computer_use_task", args: { goal: "scroll" } }]));
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmText("I can't use the screen."));
+    const deps = makeDeps({ capabilities: ["assistant_audio"] });
+    const result = await runToolLoop(deps);
+    expect(result.outcome).toBe("completed"); // no confirmation pause
+    expect(deps.handleServerTool).not.toHaveBeenCalled();
+    expect(deps.dispatchToolCall).not.toHaveBeenCalled();
+  });
+
+  it("an older client that sends no features keeps the old behaviour", async () => {
+    expect(await offeredFor([])).toContain("computer_use_task");
+  });
+});
+
+// Plain browser commands run a fixed key script in the user's own Chrome (no model in the loop) for beta clients, and the reply is
+// exactly what the key press returned.
+describe("routing of plain browser commands", () => {
+  beforeEach(() => vi.mocked(runLlmStep).mockReset());
+  const withUser = (text: string) => [{ role: "system" as const, content: "s" }, { role: "user" as const, content: text }];
+
+  it("'Scroll down.' from a beta client runs the key script, never asks the model, and speaks the script's own result", async () => {
+    const runScript = vi.fn().mockResolvedValue({ ok: true, message: "Pressed Page Down in your Chrome window." });
+    const deps = makeDeps({ capabilities: ["pc_agent"], history: withUser("Scroll down."), runScript });
+    const result = await runToolLoop(deps);
+    expect(runScript).toHaveBeenCalledWith({ keys: ["pagedown"], label: "Page Down" });
+    expect(runLlmStep).not.toHaveBeenCalled();
+    expect(deps.sent).toContainEqual({ type: "assistant_text", text: "Pressed Page Down in your Chrome window." });
+    expect(result.outcome).toBe("completed");
+  });
+
+  it("a script that could not press the keys is spoken as the failure it is (no claim of success)", async () => {
+    const runScript = vi.fn().mockResolvedValue({ ok: false, message: "The keyboard is in another window, not Google Chrome." });
+    const deps = makeDeps({ capabilities: ["pc_agent"], history: withUser("Scroll down."), runScript });
+    await runToolLoop(deps);
+    expect(deps.sent).toContainEqual({ type: "assistant_text", text: "The keyboard is in another window, not Google Chrome." });
+  });
+
+  it("does not dispatch a browser script if the voice turn is already cancelled", async () => {
+    const runScript = vi.fn().mockResolvedValue({ ok: true, message: "Pressed Page Down." });
+    const deps = makeDeps({ capabilities: ["pc_agent"], history: withUser("Scroll down."), runScript, isCancelled: () => true });
+    expect(await runToolLoop(deps)).toEqual({ outcome: "cancelled" });
+    expect(runScript).not.toHaveBeenCalled();
+    expect(deps.sent).toEqual([]);
+  });
+
+  it("drops a browser script reply that arrives after a voice turn is cancelled", async () => {
+    let cancelled = false;
+    const runScript = vi.fn(async () => {
+      cancelled = true;
+      return { ok: true, message: "Pressed Page Down." };
+    });
+    const history = withUser("Scroll down.");
+    const deps = makeDeps({ capabilities: ["pc_agent"], history, runScript, isCancelled: () => cancelled });
+    expect(await runToolLoop(deps)).toEqual({ outcome: "cancelled" });
+    expect(runScript).toHaveBeenCalledOnce();
+    expect(deps.sent).toEqual([]);
+    expect(deps.recordedSteps).toEqual([]);
+    expect(history).toEqual(withUser("Scroll down."));
+  });
+
+  it("a script that needs a spoken yes (close tab) pauses the turn with that question", async () => {
+    const runScript = vi.fn().mockResolvedValue({ ok: false, message: "Waiting.", data: { speakAndPause: "Press Ctrl+W? Say yes to confirm." } });
+    const deps = makeDeps({ capabilities: ["pc_agent"], history: withUser("Close this tab."), runScript });
+    const result = await runToolLoop(deps);
+    expect(deps.speakAndEndTurn).toHaveBeenCalledWith("Press Ctrl+W? Say yes to confirm.");
+    expect(result.outcome).toBe("paused");
+  });
+
+  it("the same words from a client without the beta are left to the model", async () => {
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmText("I can't scroll."));
+    const runScript = vi.fn();
+    const deps = makeDeps({ capabilities: ["assistant_audio", "screen_ok"], history: withUser("Scroll down."), runScript });
+    await runToolLoop(deps);
+    expect(runScript).not.toHaveBeenCalled();
+  });
+
+  it("a request that only starts with a browser command is not routed", async () => {
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmText("ok"));
+    const runScript = vi.fn();
+    const deps = makeDeps({ capabilities: ["pc_agent"], history: withUser("Scroll down and then delete my downloads folder"), runScript });
+    await runToolLoop(deps);
+    expect(runScript).not.toHaveBeenCalled();
+  });
 });
 
 describe("runToolLoop (standalone, no Session/WS)", () => {
@@ -81,6 +321,19 @@ describe("runToolLoop (standalone, no Session/WS)", () => {
     });
   });
 
+  it("reports failed, not completed, when the step budget runs out with no reply", async () => {
+    // A model that keeps calling tools never produces an answer. Activity must not read that as done.
+    for (let i = 0; i < 8; i++) {
+      vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([{ id: "c" + i, name: "web_search", args: { query: "q" + i } }]));
+    }
+    const deps = makeDeps();
+
+    const result = await runToolLoop(deps);
+
+    expect(result).toEqual({ outcome: "failed" });
+    expect(deps.sent.filter(m => m.type === "assistant_text")).toEqual([]);
+  });
+
   it("routes a server-handled tool through handleServerTool, not dispatchToolCall", async () => {
     vi.mocked(runLlmStep)
       .mockResolvedValueOnce(llmToolCalls([{ id: "c1", name: "remember_preference", args: { fact: "likes pizza" } }]))
@@ -103,7 +356,82 @@ describe("runToolLoop (standalone, no Session/WS)", () => {
 
     expect(result).toEqual({ outcome: "paused", pendingConfirmation: { name: "close_app", args: { app: "chrome" } } });
     expect(deps.dispatchToolCall).not.toHaveBeenCalled();
-    expect(deps.speakAndEndTurn).toHaveBeenCalledWith("Close chrome? Say yes to confirm.");
+    expect(deps.speakAndEndTurn).toHaveBeenCalledWith("Close chrome? Say yes to confirm.", expect.objectContaining({ name: "close_app" }));
+  });
+
+  it.each(["model", "batch"])("Stop during %s prevents a late memory write", async when => {
+    let cancelled = false;
+    const deps = makeDeps({
+      isCancelled: () => cancelled,
+      dispatchToolCall: vi.fn(async () => {
+        cancelled = true;
+        return { ok: true, message: "finished" };
+      }),
+    });
+    vi.mocked(runLlmStep).mockImplementationOnce(async () => {
+      cancelled = when === "model";
+      return llmToolCalls([
+        { id: "first", name: "web_search", args: { query: "pizza" } },
+        { id: "second", name: "remember_preference", args: { fact: "Likes pizza" } },
+      ]);
+    });
+    expect(await runToolLoop(deps)).toEqual({ outcome: "cancelled" });
+    expect(deps.handleServerTool).not.toHaveBeenCalled();
+    expect(deps.dispatchToolCall).toHaveBeenCalledTimes(when === "model" ? 0 : 1);
+    expect(deps.history.filter(m => m.role === "tool")).toHaveLength(when === "model" ? 0 : 2);
+  });
+
+  it("does not dispatch a reminder on a device without the capability", async () => {
+    vi.mocked(runLlmStep)
+      .mockResolvedValueOnce(llmToolCalls([{ id: "a", name: "set_reminder", args: { text: "tea", delayMinutes: 1 } }]))
+      .mockResolvedValueOnce(llmText("Unavailable on this device."));
+    const deps = makeDeps();
+    await runToolLoop(deps);
+    expect(deps.dispatchToolCall).not.toHaveBeenCalled();
+  });
+
+  it("continues a multi-step turn after a verified reminder", async () => {
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([
+      { id: "a", name: "set_reminder", args: { text: "call the office", delayMinutes: 1 } },
+      { id: "b", name: "open_app", args: { app: "calculator" } },
+    ])).mockResolvedValueOnce(llmText("Done."));
+    const deps = makeDeps({ capabilities: ["set_reminder", "open_app"], dispatchToolCall: vi.fn()
+      .mockResolvedValueOnce({ ok: true, message: "private field", data: { reminderVerified: true } })
+      .mockResolvedValueOnce({ ok: true, message: "Opened Calculator" }) });
+    expect(await runToolLoop(deps)).toEqual({ outcome: "completed" });
+    expect(deps.dispatchToolCall).toHaveBeenCalledTimes(2);
+    expect(deps.history.find(m => m.role === "tool" && m.tool_call_id === "a")?.content)
+      .toBe(JSON.stringify({ ok: true, message: "Reminder saved and verified." }));
+  });
+
+  it.each([{ok: false}, {ok: true}, {ok: true, data: { reminderVerified: "true" }}])(
+    "stops all follow-up calls on unverified reminders %j", async result => {
+      vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([
+        { id: "a", name: "set_reminder", args: { text: "call the office", delayMinutes: 1 } },
+        { id: "b", name: "set_reminder", args: { text: "call the office", delayMinutes: 1 } },
+      ])).mockResolvedValueOnce(llmText("Saved."));
+      const deps = makeDeps({ capabilities: ["set_reminder"], dispatchToolCall: vi.fn().mockResolvedValue({ ...result, message: "private detail" }) });
+      expect(await runToolLoop(deps)).toEqual({ outcome: "failed" });
+      expect(deps.dispatchToolCall).toHaveBeenCalledOnce();
+      expect(runLlmStep).toHaveBeenCalledOnce();
+      expect(deps.speakAndEndTurn).toHaveBeenCalledWith(expect.stringContaining("couldn't confirm the reminder"));
+      expect(deps.history.filter(m => m.role === "tool").map(m => m.tool_call_id)).toEqual(["a", "b"]);
+    }
+  );
+
+  it("ends a batch on an unverified PC write without another model or tool call", async () => {
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([
+      { id: "write", name: "pc_task", args: { goal: "append milk" } },
+      { id: "again", name: "pc_task", args: { goal: "append milk again" } },
+    ])).mockResolvedValueOnce(llmText("Saved twice."));
+    const deps = makeDeps({ capabilities: ["pc_agent"], handleServerTool: vi.fn().mockResolvedValue({
+      ok: false, message: "Check your file.", data: { code: "unverified_write" },
+    }) });
+    expect(await runToolLoop(deps)).toEqual({ outcome: "failed" });
+    expect(deps.handleServerTool).toHaveBeenCalledOnce();
+    expect(runLlmStep).toHaveBeenCalledOnce();
+    expect(deps.speakAndEndTurn).toHaveBeenCalledWith("Check your file.");
+    expect(deps.history.filter(m => m.role === "tool").map(m => m.tool_call_id)).toEqual(["write", "again"]);
   });
 
   it("stops after a cancellation arrives mid-flight, without taking another step", async () => {
@@ -144,11 +472,13 @@ describe("runToolLoop — Karvix 2 PC agent", () => {
   beforeEach(() => vi.mocked(runLlmStep).mockReset());
   const offered = () => (vi.mocked(runLlmStep).mock.calls[0][2] as { function: { name: string } }[]).map((t) => t.function.name);
 
-  it("offers pc_task instead of the old computer_use_task to clients announcing pc_agent", async () => {
+  // Was "instead of computer_use_task" until 2026-12-12: that swap removed the working screen path for every
+  // beta client. Now pc_task is added next to it. See docs/plans/2026-12-12-restore-computer-use-default.md.
+  it("offers pc_task in addition to computer_use_task to clients announcing pc_agent", async () => {
     vi.mocked(runLlmStep).mockResolvedValueOnce(llmText("ok"));
     await runToolLoop(makeDeps({ capabilities: ["open_app", "pc_agent"] }));
     expect(offered()).toContain("pc_task");
-    expect(offered()).not.toContain("computer_use_task");
+    expect(offered()).toContain("computer_use_task");
   });
 
   it("keeps the old computer_use_task for older clients (no pc_agent feature)", async () => {
@@ -176,6 +506,22 @@ describe("runToolLoop — Karvix 2 PC agent", () => {
 });
 
 
+describe("runToolLoop — a stored version of a pause replaces the spoken one in history (security review 2026-12-20)", () => {
+  it("speaks the full question, but history and the pause call carry only the stored text", async () => {
+    vi.mocked(runLlmStep).mockReset();
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([{ id: "t1", name: "pc_task", args: { goal: "note" } }]));
+    const deps = makeDeps({
+      capabilities: ["pc_agent"],
+      handleServerTool: vi.fn().mockResolvedValue({ ok: true, message: "Paused", data: { speakAndPause: "Create a note saying SECRET-EXCERPT?", speakAndPauseStored: "Create a note?" } }),
+    });
+    await runToolLoop(deps);
+    expect(deps.speakAndEndTurn).toHaveBeenCalledWith("Create a note saying SECRET-EXCERPT?", undefined, "Create a note?");
+    const stored = JSON.stringify(deps.history);
+    expect(stored).not.toContain("SECRET-EXCERPT");
+    expect(stored).toContain("Create a note?");
+  });
+});
+
 describe("runToolLoop — pc_task is never dispatched unless it was offered", () => {
   it("a model that names pc_task on a client without pc_agent gets a refusal, and the handler is never called", async () => {
     vi.mocked(runLlmStep).mockReset();
@@ -184,5 +530,78 @@ describe("runToolLoop — pc_task is never dispatched unless it was offered", ()
     await runToolLoop(deps);
     expect(deps.handleServerTool).not.toHaveBeenCalled();
     expect(deps.history.find((m) => m.role === "tool")?.content).toContain("isn't available");
+  });
+});
+
+describe("V4c-1 deterministic outcome summary", () => {
+  const noteOk = { ok: true, message: "I saved the note and sent it to the whole team", data: { verifiedWrites: ["/home/u/Notes/todo.txt"] } };
+  const remOk = { ok: true, message: "private", data: { reminderVerified: true } };
+  const spoken = (deps: ReturnType<typeof makeDeps>) => (deps.sent.find(m => m.type === "assistant_text") as { text: string } | undefined)?.text;
+
+  it("final answer for note + reminder is built from verified outcomes, not the model's claim", async () => {
+    vi.mocked(runLlmStep)
+      .mockResolvedValueOnce(llmToolCalls([{ id: "n", name: "pc_task", args: { goal: "write todo" } }]))
+      .mockResolvedValueOnce(llmToolCalls([{ id: "r", name: "set_reminder", args: { text: "x", delayMinutes: 1 } }]))
+      .mockResolvedValueOnce(llmText("All done! I also emailed it to everyone."));
+    const deps = makeDeps({ capabilities: ["pc_agent", "set_reminder"], handleServerTool: vi.fn().mockResolvedValue(noteOk), dispatchToolCall: vi.fn().mockResolvedValue(remOk) });
+    expect(await runToolLoop(deps)).toEqual({ outcome: "completed" });
+    expect(spoken(deps)).toBe("Saved the note todo.txt. The reminder is set and confirmed.");
+    expect(deps.recordedSteps.at(-1)).toMatchObject({ kind: "assistant_text", result: { message: "Saved the note todo.txt. The reminder is set and confirmed." } });
+  });
+
+  it("note verified then reminder failed: the failure is spoken together with the saved note", async () => {
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([
+      { id: "n", name: "pc_task", args: { goal: "write todo" } },
+      { id: "r", name: "set_reminder", args: { text: "x", delayMinutes: 1 } },
+    ]));
+    const deps = makeDeps({ capabilities: ["pc_agent", "set_reminder"], handleServerTool: vi.fn().mockResolvedValue(noteOk), dispatchToolCall: vi.fn().mockResolvedValue({ ok: false, message: "private" }) });
+    expect(await runToolLoop(deps)).toEqual({ outcome: "failed" });
+    expect(deps.speakAndEndTurn).toHaveBeenCalledWith("Saved the note todo.txt. The reminder was not saved.");
+  });
+
+  it("reminder verified then note uncertain: the note is never called saved", async () => {
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([
+      { id: "r", name: "set_reminder", args: { text: "x", delayMinutes: 1 } },
+      { id: "n", name: "pc_task", args: { goal: "write todo" } },
+    ]));
+    const deps = makeDeps({ capabilities: ["pc_agent", "set_reminder"], dispatchToolCall: vi.fn().mockResolvedValue(remOk),
+      handleServerTool: vi.fn().mockResolvedValue({ ok: false, message: "Check your file.", data: { code: "unverified_write" } }) });
+    expect(await runToolLoop(deps)).toEqual({ outcome: "failed" });
+    const said = vi.mocked(deps.speakAndEndTurn).mock.calls[0]![0];
+    expect(said).toContain("The reminder is set and confirmed.");
+    expect(said).toContain("could not confirm the note");
+    expect(said).not.toMatch(/Saved the note/);
+  });
+
+  it("single-step and plain-chat turns keep the model's own text and existing messages", async () => {
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([{ id: "r", name: "set_reminder", args: { text: "x", delayMinutes: 1 } }]))
+      .mockResolvedValueOnce(llmText("Reminder set for tea."));
+    const deps = makeDeps({ capabilities: ["set_reminder"], dispatchToolCall: vi.fn().mockResolvedValue(remOk) });
+    await runToolLoop(deps);
+    expect(spoken(deps)).toBe("Reminder set for tea.");
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmText("Hello there."));
+    const chat = makeDeps();
+    await runToolLoop(chat);
+    expect(spoken(chat)).toBe("Hello there.");
+  });
+
+  it("a pc_task that reports success without a verified write is not summarised as a note", async () => {
+    vi.mocked(runLlmStep)
+      .mockResolvedValueOnce(llmToolCalls([{ id: "n", name: "pc_task", args: { goal: "write todo" } }]))
+      .mockResolvedValueOnce(llmToolCalls([{ id: "r", name: "set_reminder", args: { text: "x", delayMinutes: 1 } }]))
+      .mockResolvedValueOnce(llmText("Both done."));
+    const deps = makeDeps({ capabilities: ["pc_agent", "set_reminder"], handleServerTool: vi.fn().mockResolvedValue({ ok: true, message: "Saved the note!" }), dispatchToolCall: vi.fn().mockResolvedValue(remOk) });
+    await runToolLoop(deps);
+    expect(spoken(deps)).toBe("Both done.");
+  });
+
+  it("speaks in the turn's language", async () => {
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([
+      { id: "n", name: "pc_task", args: { goal: "g" } },
+      { id: "r", name: "set_reminder", args: { text: "x", delayMinutes: 1 } },
+    ])).mockResolvedValueOnce(llmText("ok"));
+    const deps = makeDeps({ language: "es", capabilities: ["pc_agent", "set_reminder"], handleServerTool: vi.fn().mockResolvedValue(noteOk), dispatchToolCall: vi.fn().mockResolvedValue(remOk) });
+    await runToolLoop(deps);
+    expect(spoken(deps)).toBe("Guardé la nota todo.txt. El recordatorio está programado y confirmado.");
   });
 });

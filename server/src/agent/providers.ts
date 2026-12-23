@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../llm.js";
+import { addGroqTokens } from "../turnUsage.js";
 import type { ToolSchema } from "../tools/schemas.js";
 import { AGENT_ACTION_SCHEMAS, toInternalAction } from "./actions.js";
 import type { AgentAction } from "./types.js";
@@ -16,6 +17,7 @@ export const PROVIDERS = {
   together: { label: "Together AI", kind: "openai", base: "https://api.together.xyz/v1" },
   mistral: { label: "Mistral", kind: "openai", base: "https://api.mistral.ai/v1" },
   deepseek: { label: "DeepSeek", kind: "openai", base: "https://api.deepseek.com/v1" },
+  groq: { label: "Groq", kind: "openai", base: "https://api.groq.com/openai/v1" },
 } as const;
 
 export type ProviderId = keyof typeof PROVIDERS;
@@ -51,7 +53,12 @@ function toDecision(call: { id: string; name: string; args: unknown } | undefine
 async function post(provider: string, url: string, headers: Record<string, string>, body: unknown, fetchImpl: typeof fetch): Promise<unknown> {
   let res: Response;
   try {
-    res = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    // Keep credentials and task context on the chosen host even if it redirects.
+    res = await fetchImpl(url, {
+      method: "POST", redirect: "error",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
   } catch {
     throw new PlannerError(`I couldn't reach ${provider}. Check your connection and try again.`);
   }
@@ -59,7 +66,7 @@ async function post(provider: string, url: string, headers: Record<string, strin
   return res.json();
 }
 
-// ---------------- OpenAI-compatible (OpenAI, Gemini, OpenRouter, Together, Mistral, DeepSeek) ----------------
+// ---------------- OpenAI-compatible providers ----------------
 export class OpenAiCompatiblePlanner implements Planner {
   constructor(
     private readonly provider: ProviderId,
@@ -74,6 +81,7 @@ export class OpenAiCompatiblePlanner implements Planner {
     const json = (await post(p.label, `${p.base}/chat/completions`, { Authorization: `Bearer ${this.apiKey}` }, { model: this.model, messages, tools: this.tools, tool_choice: "auto" }, this.fetchImpl)) as {
       choices?: { message?: { content?: string | null; tool_calls?: { id: string; function: { name: string; arguments: string } }[] } }[];
     };
+    if (this.provider === "groq" && json && typeof json === "object" && "usage" in json) addGroqTokens(json.usage);
     const msg = json.choices?.[0]?.message;
     if (!msg) throw new PlannerError(`${p.label} sent an answer I couldn't read.`);
     const tc = msg.tool_calls?.[0];

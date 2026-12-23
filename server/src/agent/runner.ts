@@ -3,6 +3,9 @@ import type { ChatMessage } from "../llm.js";
 import { AGENT_ACTION_NAMES, VISION_CLICK_ENABLED } from "./actions.js";
 import { classifyAction } from "./safety.js";
 import { confirmPrompt } from "./confirmPrompts.js";
+import { writePreviewPrompt } from "./writePreviewPrompts.js";
+import { redirectedAppendName } from "./desktopAppend.js";
+import { getMessages } from "../i18n/messages.js";
 import { buildAgentSystemPrompt, type Planner } from "./planner.js";
 import type { ActionResult, AgentAction, AgentDevice, AgentOutcome, AgentStatus, Observation } from "./types.js";
 
@@ -65,14 +68,24 @@ function describe(action: AgentAction): string {
 type Pending =
   | { type: "ask"; toolCallId: string }
   // consentOnly: the user's yes grants *screen use for this task* — it must NOT double as agreement to a risky click.
-  | { type: "confirm"; toolCallId: string; action: AgentAction; consentOnly?: boolean; grants?: "screen" | "outbound" };
+  | { type: "confirm"; toolCallId: string; action: AgentAction; consentOnly?: boolean; grants?: "screen" | "outbound"; writePreview?: true };
 
 export interface AgentRunnerOptions {
   id?: string;
   goal: string;
   language: string;
   device: AgentDevice;
+  // The user switched the screen permission OFF (a current client that does not announce screen_ok). Screen actions are
+  // refused: no consent question is asked, so a stray "yes" can never turn screenshots on for the task.
+  screenForbidden?: boolean;
   planner: Planner;
+  // The client announced `write_preview`: a device create/append challenge (kind create/append + preview) pauses for a spoken
+  // yes. Without it those challenges stay `unverified_write`, exactly as before.
+  writePreview?: boolean;
+  appendOnly?: boolean;
+  standaloneAppend?: boolean;
+  /** The request that started this task also asked for a reminder that has not been set. */
+  withReminder?: boolean;
   onStatus?: (s: AgentStatus) => void;
   limits?: Partial<typeof AGENT_LIMITS>;
   now?: () => number;
@@ -88,6 +101,7 @@ export class AgentRunner {
   private messages: ChatMessage[] = [];
   private steps = 0;
   private consecutiveFailures = 0;
+  private rejectedAppendActions = 0;
   private nudged = false;
   private startedAt = 0;
   private cancelled = false;
@@ -110,8 +124,32 @@ export class AgentRunner {
     return this.pending?.type;
   }
 
+  get waitingOnWritePreview(): boolean {
+    return this.pending?.type === "confirm" && this.pending.writePreview === true;
+  }
+
+  get withReminder(): boolean {
+    return this.opts.withReminder === true;
+  }
+
+  get standaloneAppend(): boolean {
+    return this.opts.standaloneAppend === true;
+  }
+
+  correctedAppend(utterance: string): AgentAction | undefined {
+    const p = this.pending;
+    if (!this.opts.appendOnly || p?.type !== "confirm" || !p.writePreview || p.action.args.mode !== "append" ||
+        this.verifiedWrites.length > 0 || this.alreadyWrites.length > 0) return undefined;
+    const { path, content } = p.action.args;
+    if (typeof path !== "string" || !/^~\/Desktop\/[a-z0-9][a-z0-9_-]{0,79}\.txt$/i.test(path) || typeof content !== "string") return undefined;
+    const name = redirectedAppendName(utterance, content);
+    if (!name || path.slice("~/Desktop/".length) === name) return undefined;
+    return { name: "file_write", args: { path: `${path.slice(0, "~/Desktop/".length)}${name}`, content, mode: "append" } };
+  }
+
   cancel(): void {
     this.cancelled = true;
+    this.pending = undefined;
   }
 
   async start(): Promise<AgentOutcome> {
@@ -156,7 +194,13 @@ export class AgentRunner {
     return action.name.startsWith("screen_") && this.screenConsent ? { ...action, args: { ...action.args, consented: true } } : action;
   }
 
+  private alreadyWrites: string[] = []; // V4c-2: writes the step ledger skipped because the identical change was already verified
+  private verifiedWrites: string[] = []; // V4c-1: paths whose write the device verified byte for byte
+
   private end(outcome: AgentOutcome): AgentOutcome {
+    if (outcome.kind === "done" && (this.verifiedWrites.length > 0 || this.alreadyWrites.length > 0)) {
+      outcome = { ...outcome, ...(this.verifiedWrites.length > 0 && { verifiedWrites: [...this.verifiedWrites] }), ...(this.alreadyWrites.length > 0 && { alreadyWrites: [...this.alreadyWrites] }) };
+    }
     this.opts.onStatus?.({ state: "ended", ok: outcome.kind === "done", text: outcome.kind === "done" ? outcome.summary : outcome.kind === "failed" ? outcome.reason : undefined });
     return outcome;
   }
@@ -236,6 +280,14 @@ export class AgentRunner {
         return { kind: "ask", question: text("question") || "Could you tell me a bit more?" };
       }
 
+      if (this.opts.appendOnly && action.name !== "file_list" && action.name !== "file_read" &&
+          !(action.name === "file_write" && action.args.mode === "append")) {
+        this.push({ role: "tool", tool_call_id: toolCallId, content: JSON.stringify({ ok: false, message: "Use append mode to add the requested text to the note. You may list or read files to resolve the exact name." }) });
+        this.rejectedAppendActions++;
+        if (this.rejectedAppendActions >= 2) return this.end({ kind: "failed", code: "append_mode_rejected", reason: "I couldn't prepare an append safely. No overwrite was allowed." });
+        continue;
+      }
+
       // The planner is only OFFERED screen look while vision clicking is off — but a provider that ignores the schema (or a
       // prompt-injected model) can still emit it, so refuse here, not just in the schema.
       if (action.name === "screen_click" && !VISION_CLICK_ENABLED) {
@@ -247,6 +299,10 @@ export class AgentRunner {
         this.pending = { type: "confirm", toolCallId, action, consentOnly: true, grants: "outbound" };
         this.opts.onStatus?.({ state: "waiting", text: prompt });
         return { kind: "confirm", prompt };
+      }
+      if (action.name.startsWith("screen_") && this.opts.screenForbidden) {
+        this.push({ role: "tool", tool_call_id: toolCallId, content: JSON.stringify({ ok: false, message: "Screen access is switched off. Use the other actions (observe, the web route, files) instead." }) });
+        continue;
       }
       if (action.name.startsWith("screen_") && !this.screenConsent) {
         const prompt = confirmPrompt("screen", "", this.opts.language);
@@ -270,28 +326,117 @@ export class AgentRunner {
     }
   }
 
+  // A device create/append challenge we may turn into a spoken approval: feature announced, first (unconfirmed) call, no receipt,
+  // kind and mode agree (append only for mode append; create for create or append-to-a-new-file), never overwrite.
+  private isWritePreview(action: AgentAction, result: ActionResult): boolean {
+    const nc = result.needsConfirmation;
+    const pv = nc?.preview;
+    const mode = action.args.mode ?? "create";
+    return this.opts.writePreview === true && !action.confirmed && !result.ok && result.data === undefined && !!nc &&
+      (nc.kind === "create" ? mode === "create" || mode === "append" : nc.kind === "append" && mode === "append") &&
+      typeof nc.target === "string" && nc.target.length > 0 && !!pv && typeof pv.bytes === "number" && typeof pv.excerpt === "string";
+  }
+
+  private unverifiedWrite(): AgentOutcome {
+    return this.end({ kind: "failed", code: "unverified_write", reason: getMessages(this.opts.language).unverifiedWrite });
+  }
+
+  private async resolveAppendCase(action: AgentAction): Promise<AgentAction> {
+    if (!this.opts.appendOnly || !this.opts.writePreview || this.opts.standaloneAppend || action.confirmed ||
+        action.name !== "file_write" || action.args.mode !== "append" || typeof action.args.path !== "string") return action;
+    const original = /^~\/Desktop\/([a-z0-9][a-z0-9_-]{0,79}\.txt)$/i.exec(action.args.path);
+    const basename = original?.[1];
+    if (!basename || basename === basename.toLowerCase()) return action;
+    const folder = action.args.path.slice(0, -(basename.length + 1));
+    const lookup = await this.opts.device.act({ name: "file_list", args: { path: folder, caseOf: basename } }).catch(() => undefined);
+    const candidate = (lookup?.data as { caseMatch?: unknown } | undefined)?.caseMatch;
+    if (!lookup?.ok || typeof candidate !== "string" || !/^[a-z0-9][a-z0-9_-]{0,79}\.txt$/i.test(candidate) ||
+        candidate === basename || candidate.toLowerCase() !== basename.toLowerCase()) return action;
+    return { ...action, args: { ...action.args, path: `${folder}/${candidate}`, requireExisting: true } };
+  }
+
   // Runs one action on the device, verifies it, records the result for the planner. Returns an
   // outcome only when the task must pause or stop.
   private async execute(action: AgentAction, toolCallId: string): Promise<AgentOutcome | undefined> {
+    action = await this.resolveAppendCase(action);
+    if (this.cancelled) return this.end({ kind: "cancelled" });
     this.opts.onStatus?.({ state: "step", text: describe(action) });
     let result: ActionResult;
     try {
-      result = await this.opts.device.act(action);
-    } catch (err) {
-      result = { ok: false, message: `The computer didn't respond (${(err as Error).message}).` };
+      result = await this.opts.device.act(action.name === "file_write" && this.opts.writePreview ? { ...action, writePreview: true } : action);
+    } catch {
+      // Real bug, caught by a lost-reply test: the planner could repeat a completed append.
+      if (this.cancelled) return this.end({ kind: "cancelled" });
+      if (action.name === "file_write") return this.unverifiedWrite();
+      return this.end({ kind: "failed", reason: "I lost the computer's reply. Check whether the action took effect before trying again." });
     }
     if (this.cancelled) return this.end({ kind: "cancelled" });
 
+    if (action.name.startsWith("web_") && !result.ok &&
+        (result.data as { code?: unknown } | undefined)?.code === "browser_closed") {
+      return this.end({ kind: "failed", code: "browser_closed", reason: getMessages(this.opts.language).browserClosed });
+    }
+
+    if (action.name === "file_write" && !result.ok &&
+        (result.data as { code?: unknown } | undefined)?.code === "file_case_conflict") {
+      return this.end({ kind: "failed", code: "file_case_conflict", reason: getMessages(this.opts.language).fileCaseConflict });
+    }
+
+    if (action.name === "file_write" && action.args.requireExisting === true && !action.confirmed) {
+      const nc = result.needsConfirmation;
+      const bytes = nc?.preview?.existingBytes;
+      const duplicate = result.ok && (result.data as { alreadyDone?: unknown } | undefined)?.alreadyDone === true;
+      if (!duplicate && (nc?.kind !== "append" || nc.target !== action.args.path || typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0)) {
+        return this.unverifiedWrite();
+      }
+    }
+
+    // A window that cannot be brought to the front (Wayland does not let an app raise windows) will not work on a retry either.
+    // End the task now and tell the user what to do, instead of looping on focus_window for minutes.
+    if (action.name === "focus_window" && !result.ok && !result.needsConfirmation) {
+      return this.end({ kind: "failed", reason: `I can't switch windows on this desktop. Click on the window you want (${String(action.args.title ?? "it")}) yourself, then ask me again.` });
+    }
+
+    if (action.name === "file_write" && result.needsConfirmation && this.isWritePreview(action, result)) {
+      const nc = result.needsConfirmation;
+      const prompt = writePreviewPrompt(nc.kind as "create" | "append", nc.target as string, nc.preview!, this.opts.language);
+      this.pending = { type: "confirm", toolCallId, action, writePreview: true };
+      this.opts.onStatus?.({ state: "waiting", text: prompt });
+      // The excerpt is untrusted text: it is spoken, but history and the database keep only target and size.
+      const stored = writePreviewPrompt(nc.kind as "create" | "append", nc.target as string, { ...nc.preview!, excerpt: undefined }, this.opts.language);
+      return { kind: "confirm", prompt, stored };
+    }
+    if (action.name === "file_write" && result.needsConfirmation) {
+      if (action.confirmed || action.args.mode !== "overwrite" || result.ok || result.data !== undefined ||
+          result.needsConfirmation.kind !== "overwrite" || !result.needsConfirmation.target) {
+        return this.unverifiedWrite();
+      }
+    }
     if (result.needsConfirmation && !action.confirmed) {
       const nc = result.needsConfirmation;
-      const prompt = nc.kind && nc.target ? confirmPrompt(nc.kind, nc.target, this.opts.language) : nc.prompt;
+      const prompt = nc.kind && nc.kind !== "create" && nc.kind !== "append" && nc.target ? confirmPrompt(nc.kind, nc.target, this.opts.language) : nc.prompt;
       this.pending = { type: "confirm", toolCallId, action };
       this.opts.onStatus?.({ state: "waiting", text: prompt });
       return { kind: "confirm", prompt };
     }
 
+    // The desktop checks the exact changed bytes. A generic success, including from
+    // older clients, cannot establish whether an append should be repeated.
+    if (action.name === "file_write") {
+      if (!result.ok || (result.data as { writeVerified?: unknown } | undefined)?.writeVerified !== true) {
+        return this.unverifiedWrite();
+      }
+      const skipped = (result.data as { alreadyDone?: unknown } | undefined)?.alreadyDone === true;
+      // Don't expose arbitrary device text, readback bytes or observations to the planner.
+      result = { ok: true, message: "File change verified." };
+      (skipped ? this.alreadyWrites : this.verifiedWrites).push(String(action.args.path ?? ""));
+    }
+
     if (result.ok && action.expect && Object.keys(action.expect).length > 0) {
-      const v = await this.opts.device.verify(action.expect).catch(() => ({ ok: true, detail: "verification unavailable" }));
+      const v = await this.opts.device.verify(action.expect).catch(() => null);
+      if (this.cancelled) return this.end({ kind: "cancelled" });
+      if (action.name === "file_write" && !v?.ok) return this.unverifiedWrite();
+      if (!v) return this.end({ kind: "failed", reason: "The action ran, but I couldn't verify the result. Please check before trying again." });
       if (!v.ok) result = { ...result, ok: false, message: `The action ran, but the check failed: ${v.detail}` };
     }
 

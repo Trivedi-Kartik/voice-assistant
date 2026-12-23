@@ -22,8 +22,17 @@ export interface Messages {
   factSaved: string;
   factSaveFailed: string;
   deviceDisconnected: string;
+  unverifiedReminder: string;
+  fileCaseConflict: string;
+  browserClosed: string;
+  unverifiedWrite: string;
+  approvalExpired: string;
+  approvalDeclined: string;
+  fileApprovalUnclear: string;
+  appendReminderNotSet: string;
   waitingForConfirmation: string;
   pcTaskLimitReached: (cap: number) => string;
+  systemLocationRefused: string;
   toolTimedOut: string;
   automationConfirmAction: (description: string) => string;
 }
@@ -44,8 +53,17 @@ const en: Messages = {
   factSaved: "Got it, I'll remember that.",
   factSaveFailed: "Couldn't save that right now.",
   deviceDisconnected: "Device disconnected before finishing this action.",
+  unverifiedReminder: "I couldn't confirm the reminder was saved. Please check before trying again.",
+  fileCaseConflict: "A file with that name already exists with different capitalization. Check the exact file name before asking again.",
+  browserClosed: "The browser tab is no longer available for that task. Check whether the last action took effect before trying again.",
+  unverifiedWrite: "I couldn't verify the file change. Check the file before trying again.",
+  approvalExpired: "That approval expired. Please ask me again if you still want to continue.",
+  approvalDeclined: "Okay, I won't do that.",
+  fileApprovalUnclear: "I couldn't understand the approval. Please ask for the file change again.",
+  appendReminderNotSet: "I haven't set the reminder. Ask me again if you still want it.",
   waitingForConfirmation: "Waiting for the user's confirmation.",
   pcTaskLimitReached: (cap) => `You've used today's ${cap} free computer tasks. Add your own free Groq key in Settings to remove the limit, or try again tomorrow.`,
+  systemLocationRefused: "I can't work with system folders like that. Tell me a file or folder in your own home folder and I'll help with it.",
   toolTimedOut: "Tool timed out",
   automationConfirmAction: (description) => `${description} — go ahead? Say yes to confirm.`,
 };
@@ -66,8 +84,17 @@ const hi: Messages = {
   factSaved: "ठीक है, मैं इसे याद रखूँगा।",
   factSaveFailed: "अभी उसे सहेज नहीं पाया।",
   deviceDisconnected: "यह काम पूरा होने से पहले डिवाइस डिस्कनेक्ट हो गया।",
+  unverifiedReminder: "रिमाइंडर सहेजे जाने की पुष्टि नहीं हो सकी। दोबारा कोशिश करने से पहले जाँच लें।",
+  fileCaseConflict: "इसी नाम की फ़ाइल अलग बड़े या छोटे अक्षरों में मौजूद है। फिर से कहने से पहले सही फ़ाइल नाम जाँचें।",
+  browserClosed: "उस काम के लिए ब्राउज़र टैब अब उपलब्ध नहीं है। फिर से कोशिश करने से पहले जाँच लें कि पिछला काम हुआ या नहीं।",
+  unverifiedWrite: "फ़ाइल में बदलाव की पुष्टि नहीं हो सकी। दोबारा कोशिश करने से पहले फ़ाइल जाँचें।",
+  approvalExpired: "पुष्टि का समय खत्म हो गया है। अगर आप अभी भी आगे बढ़ना चाहते हैं, तो फिर से कहें।",
+  approvalDeclined: "ठीक है, मैं यह नहीं करूँगा।",
+  fileApprovalUnclear: "मुझे आपकी पुष्टि समझ नहीं आई। कृपया फ़ाइल में बदलाव का अनुरोध फिर से करें।",
+  appendReminderNotSet: "मैंने रिमाइंडर सेट नहीं किया है। अगर आपको अब भी चाहिए तो मुझे फिर से कहें।",
   waitingForConfirmation: "उपयोगकर्ता की पुष्टि का इंतज़ार है।",
   pcTaskLimitReached: (cap) => `आज के ${cap} मुफ़्त कंप्यूटर कार्य पूरे हो गए। सीमा हटाने के लिए सेटिंग्स में अपनी मुफ़्त Groq key जोड़ें, या कल फिर कोशिश करें।`,
+  systemLocationRefused: "मैं सिस्टम फ़ोल्डरों के साथ ऐसा काम नहीं कर सकता। अपने होम फ़ोल्डर की कोई फ़ाइल या फ़ोल्डर बताइए, मैं उसमें मदद करूँगा।",
   toolTimedOut: "टूल का समय समाप्त हो गया",
   automationConfirmAction: (description) => `${description} — आगे बढ़ूँ? पुष्टि के लिए हाँ कहें।`,
 };
@@ -88,8 +115,17 @@ const es: Messages = {
   factSaved: "Entendido, lo recordaré.",
   factSaveFailed: "No pude guardar eso ahora mismo.",
   deviceDisconnected: "El dispositivo se desconectó antes de terminar esta acción.",
+  unverifiedReminder: "No pude confirmar que se guardó el recordatorio. Compruébalo antes de intentarlo de nuevo.",
+  fileCaseConflict: "Ya existe un archivo con ese nombre y otras mayúsculas. Comprueba el nombre exacto antes de volver a pedirlo.",
+  browserClosed: "La pestaña del navegador ya no está disponible para esa tarea. Comprueba si se realizó la última acción antes de volver a intentarlo.",
+  unverifiedWrite: "No pude verificar el cambio. Revisa el archivo antes de volver a intentarlo.",
+  approvalExpired: "La solicitud de confirmación ha caducado. Si quieres continuar, vuelve a pedírmelo.",
+  approvalDeclined: "De acuerdo, no lo haré.",
+  fileApprovalUnclear: "No entendí la confirmación. Vuelve a pedir el cambio en el archivo.",
+  appendReminderNotSet: "No he programado el recordatorio. Pídemelo de nuevo si todavía lo quieres.",
   waitingForConfirmation: "Esperando la confirmación del usuario.",
   pcTaskLimitReached: (cap) => `Ya usaste las ${cap} tareas gratuitas de hoy en el ordenador. Añade tu propia clave gratuita de Groq en Ajustes para quitar el límite, o vuelve a intentarlo mañana.`,
+  systemLocationRefused: "No puedo trabajar con carpetas del sistema así. Dime un archivo o carpeta de tu propia carpeta personal y te ayudaré con eso.",
   toolTimedOut: "La herramienta agotó el tiempo de espera",
   automationConfirmAction: (description) => `${description} — ¿adelante? Di sí para confirmar.`,
 };
@@ -110,8 +146,17 @@ const fr: Messages = {
   factSaved: "Compris, je m'en souviendrai.",
   factSaveFailed: "Je n'ai pas pu enregistrer cela pour le moment.",
   deviceDisconnected: "L'appareil s'est déconnecté avant la fin de cette action.",
+  unverifiedReminder: "Je n’ai pas pu confirmer l’enregistrement du rappel. Vérifiez avant de réessayer.",
+  fileCaseConflict: "Un fichier de ce nom existe avec une casse différente. Vérifiez son nom exact avant de réessayer.",
+  browserClosed: "L’onglet du navigateur n’est plus disponible pour cette tâche. Vérifiez si la dernière action a abouti avant de réessayer.",
+  unverifiedWrite: "Je n’ai pas pu vérifier la modification. Vérifiez le fichier avant de réessayer.",
+  approvalExpired: "La demande de confirmation a expiré. Si vous souhaitez continuer, redemandez-le-moi.",
+  approvalDeclined: "D’accord, je ne le ferai pas.",
+  fileApprovalUnclear: "Je n’ai pas compris votre confirmation. Veuillez redemander la modification du fichier.",
+  appendReminderNotSet: "Je n’ai pas programmé le rappel. Redemandez-le-moi si vous le voulez toujours.",
   waitingForConfirmation: "En attente de la confirmation de l'utilisateur.",
   pcTaskLimitReached: (cap) => `Vous avez utilisé les ${cap} tâches gratuites d'aujourd'hui sur l'ordinateur. Ajoutez votre propre clé Groq gratuite dans les Réglages pour supprimer la limite, ou réessayez demain.`,
+  systemLocationRefused: "Je ne peux pas travailler avec des dossiers système comme celui-là. Indiquez-moi un fichier ou un dossier de votre dossier personnel et je vous aiderai.",
   toolTimedOut: "L'outil a expiré",
   automationConfirmAction: (description) => `${description} — on y va ? Dites oui pour confirmer.`,
 };
@@ -132,8 +177,17 @@ const de: Messages = {
   factSaved: "Verstanden, das merke ich mir.",
   factSaveFailed: "Das konnte ich gerade nicht speichern.",
   deviceDisconnected: "Das Gerät hat die Verbindung getrennt, bevor diese Aktion abgeschlossen war.",
+  unverifiedReminder: "Ich konnte das Speichern der Erinnerung nicht bestätigen. Prüfe es vor einem neuen Versuch.",
+  fileCaseConflict: "Eine Datei mit diesem Namen hat eine andere Groß- und Kleinschreibung. Prüfe den genauen Namen vor einem neuen Versuch.",
+  browserClosed: "Der Browser-Tab ist für diese Aufgabe nicht mehr verfügbar. Prüfe vor einem neuen Versuch, ob die letzte Aktion ausgeführt wurde.",
+  unverifiedWrite: "Ich konnte die Änderung nicht bestätigen. Prüfe die Datei, bevor du es erneut versuchst.",
+  approvalExpired: "Die Bestätigung ist abgelaufen. Wenn du fortfahren möchtest, frag mich bitte erneut.",
+  approvalDeclined: "In Ordnung, das mache ich nicht.",
+  fileApprovalUnclear: "Ich habe die Bestätigung nicht verstanden. Bitte fordere die Dateiänderung erneut an.",
+  appendReminderNotSet: "Ich habe die Erinnerung nicht gesetzt. Sag es mir noch einmal, wenn du sie noch möchtest.",
   waitingForConfirmation: "Warte auf die Bestätigung des Nutzers.",
   pcTaskLimitReached: (cap) => `Du hast die ${cap} kostenlosen Computeraufgaben für heute aufgebraucht. Füge in den Einstellungen deinen eigenen kostenlosen Groq-Schlüssel hinzu, um das Limit aufzuheben, oder versuche es morgen erneut.`,
+  systemLocationRefused: "Mit Systemordnern kann ich so nicht arbeiten. Nenn mir eine Datei oder einen Ordner in deinem eigenen Benutzerordner, dann helfe ich dir dabei.",
   toolTimedOut: "Zeitüberschreitung beim Tool",
   automationConfirmAction: (description) => `${description} — los geht's? Sag ja, um zu bestätigen.`,
 };
@@ -154,8 +208,17 @@ const it: Messages = {
   factSaved: "Capito, me lo ricorderò.",
   factSaveFailed: "Non sono riuscito a salvarlo in questo momento.",
   deviceDisconnected: "Il dispositivo si è disconnesso prima che questa azione fosse completata.",
+  unverifiedReminder: "Non ho potuto confermare il salvataggio del promemoria. Controlla prima di riprovare.",
+  fileCaseConflict: "Esiste già un file con quel nome ma con maiuscole diverse. Controlla il nome esatto prima di riprovare.",
+  browserClosed: "La scheda del browser non è più disponibile per questa attività. Controlla se l’ultima azione è andata a buon fine prima di riprovare.",
+  unverifiedWrite: "Non ho potuto verificare la modifica. Controlla il file prima di riprovare.",
+  approvalExpired: "La richiesta di conferma è scaduta. Se vuoi continuare, chiedimelo di nuovo.",
+  approvalDeclined: "Va bene, non lo farò.",
+  fileApprovalUnclear: "Non ho capito la conferma. Chiedi di nuovo la modifica del file.",
+  appendReminderNotSet: "Non ho impostato il promemoria. Chiedimelo di nuovo se lo vuoi ancora.",
   waitingForConfirmation: "In attesa della conferma dell'utente.",
   pcTaskLimitReached: (cap) => `Hai usato le ${cap} attività gratuite di oggi sul computer. Aggiungi la tua chiave Groq gratuita nelle Impostazioni per rimuovere il limite, oppure riprova domani.`,
+  systemLocationRefused: "Non posso lavorare con cartelle di sistema in questo modo. Dimmi un file o una cartella nella tua cartella personale e ti aiuterò.",
   toolTimedOut: "Lo strumento ha superato il tempo limite",
   automationConfirmAction: (description) => `${description} — procedo? Di' sì per confermare.`,
 };
@@ -176,8 +239,17 @@ const pt: Messages = {
   factSaved: "Entendido, vou lembrar disso.",
   factSaveFailed: "Não consegui salvar isso agora.",
   deviceDisconnected: "O dispositivo desconectou antes de concluir esta ação.",
+  unverifiedReminder: "Não consegui confirmar que o lembrete foi salvo. Confira antes de tentar de novo.",
+  fileCaseConflict: "Já existe um arquivo com esse nome e outra capitalização. Confira o nome exato antes de tentar de novo.",
+  browserClosed: "A aba do navegador não está mais disponível para essa tarefa. Confira se a última ação foi concluída antes de tentar novamente.",
+  unverifiedWrite: "Não consegui verificar a alteração. Confira o arquivo antes de tentar de novo.",
+  approvalExpired: "O pedido de confirmação expirou. Se quiser continuar, peça de novo.",
+  approvalDeclined: "Certo, não vou fazer isso.",
+  fileApprovalUnclear: "Não entendi a confirmação. Peça a alteração do arquivo novamente.",
+  appendReminderNotSet: "Não defini o lembrete. Peça novamente se ainda quiser.",
   waitingForConfirmation: "Aguardando a confirmação do usuário.",
   pcTaskLimitReached: (cap) => `Você usou as ${cap} tarefas gratuitas de hoje no computador. Adicione sua própria chave gratuita do Groq em Configurações para remover o limite, ou tente amanhã.`,
+  systemLocationRefused: "Não posso trabalhar com pastas do sistema assim. Diga um arquivo ou pasta da sua pasta pessoal e eu ajudo com isso.",
   toolTimedOut: "A ferramenta expirou",
   automationConfirmAction: (description) => `${description} — posso continuar? Diga sim para confirmar.`,
 };
@@ -198,8 +270,17 @@ const th: Messages = {
   factSaved: "รับทราบ ฉันจะจำไว้",
   factSaveFailed: "ตอนนี้บันทึกไม่ได้",
   deviceDisconnected: "อุปกรณ์หลุดการเชื่อมต่อก่อนที่การทำงานนี้จะเสร็จสิ้น",
+  unverifiedReminder: "ฉันยืนยันไม่ได้ว่าบันทึกการเตือนแล้ว โปรดตรวจสอบก่อนลองอีกครั้ง",
+  fileCaseConflict: "มีไฟล์ชื่อนี้อยู่แล้วแต่ใช้ตัวพิมพ์ต่างกัน ตรวจสอบชื่อไฟล์ที่ตรงกันก่อนขออีกครั้ง",
+  browserClosed: "ไม่สามารถใช้แท็บเบราว์เซอร์เดิมกับงานนี้ได้แล้ว ตรวจสอบว่าการดำเนินการล่าสุดสำเร็จหรือไม่ก่อนลองอีกครั้ง",
+  unverifiedWrite: "ฉันยืนยันการเปลี่ยนแปลงไม่ได้ โปรดตรวจสอบไฟล์ก่อนลองอีกครั้ง",
+  approvalExpired: "หมดเวลายืนยันแล้ว หากต้องการดำเนินการต่อ โปรดขออีกครั้ง",
+  approvalDeclined: "ได้เลย ฉันจะไม่ทำสิ่งนั้น",
+  fileApprovalUnclear: "ฉันไม่เข้าใจคำยืนยัน โปรดขอให้แก้ไขไฟล์อีกครั้ง",
+  appendReminderNotSet: "ฉันยังไม่ได้ตั้งการเตือน หากยังต้องการ โปรดบอกฉันอีกครั้ง",
   waitingForConfirmation: "กำลังรอการยืนยันจากผู้ใช้",
   pcTaskLimitReached: (cap) => `คุณใช้งานคอมพิวเตอร์ฟรีครบ ${cap} ครั้งของวันนี้แล้ว เพิ่มคีย์ Groq ฟรีของคุณเองในการตั้งค่าเพื่อยกเลิกขีดจำกัด หรือลองใหม่พรุ่งนี้`,
+  systemLocationRefused: "ฉันไม่สามารถทำงานกับโฟลเดอร์ของระบบแบบนี้ได้ บอกไฟล์หรือโฟลเดอร์ในโฟลเดอร์ส่วนตัวของคุณ แล้วฉันจะช่วยดู",
   toolTimedOut: "เครื่องมือหมดเวลา",
   automationConfirmAction: (description) => `${description} — ให้ทำเลยไหม? พูดว่าใช่เพื่อยืนยัน`,
 };

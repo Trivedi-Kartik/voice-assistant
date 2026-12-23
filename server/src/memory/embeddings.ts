@@ -4,7 +4,7 @@ import type { FeatureExtractionPipeline } from "@xenova/transformers";
 // entirely inside this process. Xenova/all-MiniLM-L6-v2 produces 384-dim
 // vectors, matching the `vector(384)` column on memory_facts.embedding (see
 // prisma/schema.prisma). Model weights download once on first use and are
-// cached on disk (see env.cacheDir default) — the first embed after a fresh
+// cached on disk (the transformers.js default cache directory; there is no env setting for it) — the first embed after a fresh
 // deploy is slower than subsequent ones.
 const MODEL = "Xenova/all-MiniLM-L6-v2";
 

@@ -18,7 +18,12 @@ function numberEnv(name: string, fallback: number): number {
 
 export const env = {
   port: numberEnv("PORT", 8080),
+  bindHost: process.env.BIND_HOST || undefined,
   groqApiKey: required("GROQ_API_KEY"),
+  // Optional second shared key: used when the first one runs out of daily quota (see groqPool.ts).
+  groqApiKey2: process.env.GROQ_API_KEY_2 || undefined,
+  // Optional third shared key, same role (a separate Groq organization has its own daily quota).
+  groqApiKey3: process.env.GROQ_API_KEY_3 || undefined,
   databaseUrl: required("DATABASE_URL"),
   redisUrl: required("REDIS_URL"),
   jwtSecret: required("JWT_SECRET"),

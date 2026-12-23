@@ -37,7 +37,9 @@ function device(results: Partial<Record<string, (a: AgentAction) => ActionResult
     observe: vi.fn(async () => ({ platform: "linux", activeWindow: { title: "Desktop" } })),
     act: vi.fn(async (a: AgentAction) => {
       calls.push(a);
-      return results[a.name]?.(a) ?? { ok: true, message: `${a.name} ok` };
+      return results[a.name]?.(a) ?? (a.name === "file_write"
+        ? { ok: true, message: "written", data: { writeVerified: true } }
+        : { ok: true, message: `${a.name} ok` });
     }),
     verify: vi.fn(async () => ({ ok: verifyOk, detail: verifyOk ? "ok" : "file does not contain 'milk'" })),
   };
@@ -63,11 +65,90 @@ function assertHistoryValid(messages: ChatMessage[]) {
 }
 
 describe("AgentRunner", () => {
+  it("ends a case-conflicting write before the planner can choose another file", async () => {
+    const write = act("file_write", { path: "~/Desktop/Notes.txt", content: "eggs", mode: "create" });
+    const { planner } = scripted([write, write, act("done")]);
+    const { dev } = device({ file_write: () => ({ ok: false, message: "private path", data: { code: "file_case_conflict" } }) });
+    const { r } = runner(planner, dev);
+    await expect(r.start()).resolves.toMatchObject({ kind: "failed", code: "file_case_conflict",
+      reason: expect.stringContaining("capitalization") });
+    expect(dev.act).toHaveBeenCalledOnce();
+    expect(planner.next).toHaveBeenCalledOnce();
+  });
+  it.each([
+    { ok: true }, { ok: true, data: null }, { ok: true, data: { writeVerified: "true" } },
+    { ok: true, data: { writeVerified: false } }, { ok: false, data: { writeVerified: true } },
+    { ok: false },
+  ])("stops before retry or false completion on unverified write %j", async reply => {
+    const write = () => act("file_write", { path: "~/l.txt", mode: "append", content: "milk" });
+    const { planner } = scripted([write(), write(), act("done", { summary: "Saved!" })]);
+    const { dev } = device({ file_write: () => ({ ...reply, message: "private detail" }) });
+    const { r, statuses } = runner(planner, dev);
+    await expect(r.start()).resolves.toMatchObject({ kind: "failed", code: "unverified_write" });
+    expect(dev.act).toHaveBeenCalledOnce();
+    expect(planner.next).toHaveBeenCalledOnce();
+    expect(statuses.at(-1)).toMatchObject({ state: "ended", ok: false });
+    expect(JSON.stringify(statuses)).not.toContain("private detail");
+  });
+
+  it.each([
+    ["append", false, "overwrite"], ["overwrite", true, "overwrite"], ["overwrite", false, "delete"],
+  ] as const)("refuses contradictory write confirmations (%s, ok=%s, %s)", async (mode, ok, kind) => {
+    const { planner } = scripted([act("file_write", { path: "~/notes", mode, content: "tea" }), act("done")]);
+    const { dev } = device({ file_write: () => ({ ok, message: "again", needsConfirmation: { kind, target: "~/notes", prompt: "Retry?" } }) });
+    await expect(runner(planner, dev).r.start()).resolves.toMatchObject({ kind: "failed", code: "unverified_write" });
+    expect(dev.act).toHaveBeenCalledOnce();
+  });
+
+  it("does not forward unrelated data from a verified receipt", async () => {
+    const { planner, seen } = scripted([act("file_write", { path: "~/notes", content: "tea" }), act("done")]);
+    const { dev } = device({ file_write: () => ({ ok: true, message: "PRIVATE",
+      data: { writeVerified: true, content: "PRIVATE" }, observation: { elements: "PRIVATE" } }) });
+    const { r, statuses } = runner(planner, dev);
+    await expect(r.start()).resolves.toMatchObject({ kind: "done" });
+    expect(JSON.stringify([seen, statuses])).not.toContain("PRIVATE");
+  });
+
+  it("stops on a lost write reply without repeating the append", async () => {
+    const write = () => act("file_write", { path: "~/l.txt", content: "milk", mode: "append" });
+    const { planner } = scripted([write(), write(), act("done")]);
+    const { dev } = device();
+    vi.mocked(dev.act).mockRejectedValueOnce(new Error("private detail"));
+    const { r, statuses } = runner(planner, dev);
+    await expect(r.start()).resolves.toMatchObject({ kind: "failed", reason: expect.stringContaining("before trying again") });
+    expect(dev.act).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(statuses)).not.toContain("private detail");
+  });
+
+  it.each([false, true])("stops on a lost verification reply (cancel=%s)", async (cancel) => {
+    const { planner } = scripted([act("file_write", { path: "~/l.txt", content: "milk", mode: "append" },
+      { fileExists: "~/l.txt" }), act("done")]);
+    const { dev } = device();
+    const { r, statuses } = runner(planner, dev);
+    vi.mocked(dev.verify).mockImplementationOnce(async () => {
+      if (cancel) r.cancel();
+      throw new Error("private detail");
+    });
+    await expect(r.start()).resolves.toMatchObject({ kind: cancel ? "cancelled" : "failed" });
+    expect(dev.verify).toHaveBeenCalledOnce();
+    expect(planner.next).toHaveBeenCalledOnce();
+    expect(statuses).not.toContainEqual(expect.objectContaining({ state: "step", ok: true }));
+    expect(JSON.stringify(statuses)).not.toContain("private detail");
+  });
+
+  it("a write the ledger skipped as already done is reported as alreadyWrites, never as a new verified write", async () => {
+    const { planner } = scripted([act("file_write", { path: "~/list.txt", content: "milk", mode: "append" }), act("done", { summary: "Added milk." })]);
+    const { dev } = device({ file_write: () => ({ ok: true, message: "skipped", data: { writeVerified: true, alreadyDone: true } }) });
+    const { r } = runner(planner, dev);
+    await expect(r.start()).resolves.toEqual({ kind: "done", summary: "Added milk.", alreadyWrites: ["~/list.txt"] });
+  });
+
   it("runs skills until done and reports progress", async () => {
     const { planner, seen } = scripted([act("file_write", { path: "~/list.txt", content: "milk", mode: "append" }), act("done", { summary: "Added milk." })]);
     const { dev, calls } = device();
     const { r, statuses } = runner(planner, dev);
-    await expect(r.start()).resolves.toEqual({ kind: "done", summary: "Added milk." });
+    // V4c-1: the outcome carries which paths the device verified, so the spoken summary never relies on the planner's prose.
+    await expect(r.start()).resolves.toEqual({ kind: "done", summary: "Added milk.", verifiedWrites: ["~/list.txt"] });
     expect(calls.map((c) => c.name)).toEqual(["file_write"]);
     expect(statuses[0]).toEqual({ state: "started", goal: "add milk to my list" });
     expect(statuses.at(-1)).toMatchObject({ state: "ended", ok: true });
@@ -113,10 +194,10 @@ describe("AgentRunner", () => {
   it("honours the client's own confirmation demand (e.g. overwriting an existing file)", async () => {
     const { planner } = scripted([act("file_write", { path: "~/a.txt", content: "x", mode: "overwrite" }), act("done", { summary: "Replaced." })]);
     const { dev, calls } = device({
-      file_write: (a) => (a.confirmed ? { ok: true, message: "written" } : { ok: false, message: "exists", needsConfirmation: { prompt: "Replace ~/a.txt?" } }),
+      file_write: (a) => (a.confirmed ? { ok: true, message: "written", data: { writeVerified: true } } : { ok: false, message: "exists", needsConfirmation: { prompt: "Replace ~/a.txt?", kind: "overwrite", target: "~/a.txt" } }),
     });
     const { r } = runner(planner, dev);
-    await expect(r.start()).resolves.toEqual({ kind: "confirm", prompt: "Replace ~/a.txt?" });
+    await expect(r.start()).resolves.toEqual({ kind: "confirm", prompt: "Replace everything in ~/a.txt? Say yes to confirm." });
     await expect(r.resumeWithConfirmation(true)).resolves.toMatchObject({ kind: "done" });
     expect(calls.map((c) => c.confirmed ?? false)).toEqual([false, true]);
   });
@@ -130,14 +211,13 @@ describe("AgentRunner", () => {
     expect(seen[1].at(-1)?.content).toContain("won't type passwords");
   });
 
-  it("turns a failed verification into a failure the planner sees", async () => {
+  it("stops if an additional check contradicts the write receipt", async () => {
     const { planner, seen } = scripted([act("file_write", { path: "~/l.txt", content: "eggs", mode: "append" }, { fileContains: { path: "~/l.txt", text: "milk" } }), act("done", { summary: "x" })]);
     const { dev } = device({}, false);
     const { r } = runner(planner, dev);
-    await r.start();
-    const tool = JSON.parse(seen[1].at(-1)!.content);
-    expect(tool.ok).toBe(false);
-    expect(tool.message).toContain("check failed");
+    await expect(r.start()).resolves.toMatchObject({ kind: "failed", code: "unverified_write" });
+    expect(dev.verify).toHaveBeenCalledOnce();
+    expect(seen).toHaveLength(1);
   });
 
   it("stops after repeated failures instead of looping", async () => {
@@ -174,6 +254,17 @@ describe("AgentRunner", () => {
       return { ok: true, message: "ok" };
     });
     await expect(r.start()).resolves.toEqual({ kind: "cancelled" });
+  });
+
+  it("discards a pending action when the task is stopped before confirmation", async () => {
+    const { planner } = scripted([act("file_delete", { path: "~/old.txt" })]);
+    const { dev, calls } = device();
+    const { r } = runner(planner, dev);
+    await expect(r.start()).resolves.toMatchObject({ kind: "confirm" });
+    r.cancel();
+    await expect(r.resumeWithConfirmation(true)).resolves.toEqual({ kind: "cancelled" });
+    expect(calls).toEqual([]);
+    expect(r.waiting).toBeUndefined();
   });
 
   it("nudges once when the model replies in prose, then accepts it", async () => {
@@ -299,7 +390,7 @@ describe("recoverRejectedGeneration (Groq rejected the model's output)", () => {
     const { planner } = scripted([act("file_write", { path: "~/l.txt", content: "x", mode: "append" }), text("Todo list updated."), text("Todo list updated.")]);
     const { dev } = device();
     const { r } = runner(planner, dev);
-    await expect(r.start()).resolves.toEqual({ kind: "done", summary: "Todo list updated." });
+    await expect(r.start()).resolves.toEqual({ kind: "done", summary: "Todo list updated.", verifiedWrites: ["~/l.txt"] });
   });
 });
 
@@ -337,6 +428,50 @@ describe("GroqPlanner plain-text JSON replies", () => {
   });
 });
 
+
+describe("screen permission granted on the device", () => {
+  it("asks for screen consent on each new PC task with screen access enabled", async () => {
+    const { dev, calls } = device();
+    for (const goal of ["Read the open note", "Read the next note"]) {
+      const { planner } = scripted([act("screen_look"), act("done", { summary: "ok" })]);
+      const r = new AgentRunner({ goal, language: "en", device: dev, planner, screenForbidden: false });
+      const callsBefore = calls.length;
+      await expect(r.start()).resolves.toMatchObject({ kind: "confirm" });
+      expect(calls).toHaveLength(callsBefore);
+      await expect(r.resumeWithConfirmation(true)).resolves.toMatchObject({ kind: "done" });
+      expect(calls.slice(callsBefore)).toEqual([expect.objectContaining({
+        name: "screen_look",
+        args: expect.objectContaining({ consented: true }),
+      })]);
+    }
+  });
+});
+
+describe("screen permission switched OFF on the device", () => {
+  // Found 2026-12-12: a user who switched the screen off could still be asked, and a stray "yes" turned it on for the task.
+  it("never asks and never touches the screen: the screen action is refused and the planner is told why", async () => {
+    const { planner } = scripted([act("screen_look"), act("done", { summary: "ok" })]);
+    const { dev, calls } = device();
+    const r = new AgentRunner({ goal: "x", language: "en", device: dev, planner, screenForbidden: true });
+    const out = await r.start();
+    expect(out).not.toMatchObject({ kind: "confirm" }); // no consent question
+    expect(calls.map((c) => c.name)).not.toContain("screen_look"); // the device was never asked to capture
+  });
+});
+
+describe("a window that cannot be brought to the front", () => {
+  // Found 2026-12-12 in a real replay: on Wayland a window cannot be raised, and the planner retried focus_window five times
+  // (about 95 s) before giving up. Retrying never helps: the task ends at once and tells the user what to do.
+  it("ends the task on the first failed focus_window, with instructions, instead of retrying", async () => {
+    const { planner } = scripted([act("focus_window", { title: "Claude - Google Chrome" }), act("focus_window", { title: "Claude - Google Chrome" }), act("done", { summary: "ok" })]);
+    const { dev, calls } = device({ focus_window: () => ({ ok: false, message: "Couldn't bring \"Claude - Google Chrome\" to the front on this desktop." }) });
+    const r = new AgentRunner({ goal: "scroll down the page", language: "en", device: dev, planner });
+    const out = await r.start();
+    expect(out).toMatchObject({ kind: "failed" });
+    expect((out as { reason: string }).reason).toMatch(/click/i); // tells the user to click the window themselves
+    expect(calls.filter((c) => c.name === "focus_window")).toHaveLength(1); // no retry
+  });
+});
 
 describe("screen (vision fallback) consent", () => {
   it("asks ONCE per task, in the user's language, before any screen use — then not again", async () => {

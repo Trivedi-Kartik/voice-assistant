@@ -16,7 +16,7 @@ const hi: PromptMap = {
   take_screenshot_and_describe: () => "क्या मैं स्क्रीनशॉट लेकर आपसे साझा करूँ? पुष्टि के लिए हाँ कहें।",
   add_custom_app: (args) => `क्या ${args?.name ?? "उसे"} एक ऐप के रूप में जोड़ दूँ जिसे आप खोल सकें? पुष्टि के लिए हाँ कहें।`,
   computer_use_task: () =>
-    "इसके लिए मुझे आपकी स्क्रीन पर क्लिक और टाइप करना होगा — कभी-कभी गलत जगह क्लिक हो सकता है, और आप कभी भी रुकने को कह सकते हैं। आगे बढ़ूँ?",
+    "इस काम के लिए मैं स्क्रीनशॉट क्लाउड AI को भेजूँगा और आपकी स्क्रीन पर क्लिक और टाइप कर सकता हूँ। मुझसे गलत जगह क्लिक या टाइप हो सकता है। आप किसी भी समय «रोकें» बटन दबा सकते हैं। आगे बढ़ूँ?",
 };
 
 const es: PromptMap = {
@@ -25,7 +25,7 @@ const es: PromptMap = {
   take_screenshot_and_describe: () => "¿Tomo una captura de pantalla y la comparto contigo? Di sí para confirmar.",
   add_custom_app: (args) => `¿Añado ${args?.name ?? "eso"} como una app que puedas abrir? Di sí para confirmar.`,
   computer_use_task: () =>
-    "Esto me permite hacer clic y escribir en tu pantalla para hacerlo — a veces puede hacer clic en algo equivocado, y puedes decir 'para' en cualquier momento. ¿Adelante?",
+    "Para esta tarea, enviaré capturas de pantalla a una IA en la nube y podré hacer clic y escribir en tu pantalla. Podría hacer clic o escribir en el lugar equivocado. Puedes pulsar el botón «Detener» en cualquier momento. ¿Adelante?",
 };
 
 const fr: PromptMap = {
@@ -34,7 +34,7 @@ const fr: PromptMap = {
   take_screenshot_and_describe: () => "Je prends une capture d'écran et je la partage avec vous ? Dites oui pour confirmer.",
   add_custom_app: (args) => `J'ajoute ${args?.name ?? "ça"} comme application que vous pouvez ouvrir ? Dites oui pour confirmer.`,
   computer_use_task: () =>
-    "Cela me permet de cliquer et de taper sur votre écran pour faire ça — il peut arriver que je clique au mauvais endroit, et vous pouvez dire stop à tout moment. On y va ?",
+    "Pour cette tâche, j’enverrai des captures d’écran à une IA dans le cloud et je pourrai cliquer et taper sur votre écran. Je risque de cliquer ou taper au mauvais endroit. Vous pouvez appuyer à tout moment sur le bouton « Arrêter ». On y va ?",
 };
 
 const de: PromptMap = {
@@ -43,7 +43,7 @@ const de: PromptMap = {
   take_screenshot_and_describe: () => "Soll ich einen Screenshot machen und mit dir teilen? Sag ja, um zu bestätigen.",
   add_custom_app: (args) => `Soll ich ${args?.name ?? "das"} als App hinzufügen, die du öffnen kannst? Sag ja, um zu bestätigen.`,
   computer_use_task: () =>
-    "Dafür klicke und tippe ich auf deinem Bildschirm — dabei kann manchmal das Falsche angeklickt werden, und du kannst jederzeit stopp sagen. Los geht's?",
+    "Für diese Aufgabe sende ich Screenshots an eine KI in der Cloud und kann auf deinem Bildschirm klicken und tippen. Dabei könnte ich an der falschen Stelle klicken oder tippen. Du kannst jederzeit auf „Stopp“ klicken. Soll ich loslegen?",
 };
 
 const it: PromptMap = {
@@ -52,7 +52,7 @@ const it: PromptMap = {
   take_screenshot_and_describe: () => "Faccio uno screenshot e lo condivido con te? Di' sì per confermare.",
   add_custom_app: (args) => `Aggiungo ${args?.name ?? "quello"} come app che puoi aprire? Di' sì per confermare.`,
   computer_use_task: () =>
-    "Per farlo devo cliccare e scrivere sul tuo schermo — a volte potrei cliccare sulla cosa sbagliata, e puoi dire stop in qualsiasi momento. Procedo?",
+    "Per questa attività invierò screenshot a un’IA nel cloud e potrò cliccare e scrivere sul tuo schermo. Potrei cliccare o scrivere nel posto sbagliato. Puoi premere il pulsante «Ferma» in qualsiasi momento. Procedo?",
 };
 
 const pt: PromptMap = {
@@ -61,7 +61,7 @@ const pt: PromptMap = {
   take_screenshot_and_describe: () => "Tiro uma captura de tela e compartilho com você? Diga sim para confirmar.",
   add_custom_app: (args) => `Adiciono ${args?.name ?? "isso"} como um app que você pode abrir? Diga sim para confirmar.`,
   computer_use_task: () =>
-    "Para isso eu clico e digito na sua tela — às vezes posso clicar na coisa errada, e você pode dizer 'pare' a qualquer momento. Posso continuar?",
+    "Para esta tarefa, enviarei capturas de tela a uma IA na nuvem e poderei clicar e digitar na sua tela. Posso clicar ou digitar no lugar errado. Você pode usar o botão «Parar» a qualquer momento. Posso continuar?",
 };
 
 const th: PromptMap = {
@@ -70,7 +70,7 @@ const th: PromptMap = {
   take_screenshot_and_describe: () => "ให้ฉันจับภาพหน้าจอแล้วแชร์กับคุณไหม? พูดว่าใช่เพื่อยืนยัน",
   add_custom_app: (args) => `เพิ่ม ${args?.name ?? "แอปนั้น"} เป็นแอปที่คุณเปิดได้ไหม? พูดว่าใช่เพื่อยืนยัน`,
   computer_use_task: () =>
-    "การทำแบบนี้ฉันต้องคลิกและพิมพ์บนหน้าจอของคุณ — บางครั้งอาจคลิกผิดที่ได้ และคุณสามารถพูดว่าหยุดได้ตลอดเวลา ให้ทำเลยไหม?",
+    "สำหรับงานนี้ ฉันจะส่งภาพหน้าจอให้ AI บนคลาวด์ และอาจคลิกและพิมพ์บนหน้าจอของคุณ ฉันอาจคลิกหรือพิมพ์ผิดที่ คุณกดปุ่มหยุดได้ตลอดเวลา ให้ทำเลยไหม?",
 };
 
 const BY_LANGUAGE: Record<LanguageCode, PromptMap> = { en: EN_PROMPTS, hi, es, fr, de, it, pt, th };

@@ -19,7 +19,9 @@ export interface ActionResult {
   // The client's own safety gate refused to run this without explicit confirmation (e.g. overwriting
   // an existing file). `prompt` is what to ask the user.
   // kind/target let the server phrase the question in the user's language; prompt is the client's English fallback.
-  needsConfirmation?: { prompt: string; kind?: "delete" | "overwrite" | "click" | "screen" | "clipboard" | "shortcut"; target?: string };
+  needsConfirmation?: { prompt: string; kind?: "delete" | "overwrite" | "click" | "screen" | "clipboard" | "shortcut" | "restart_browser" | "create" | "append"; target?: string;
+    // write_preview only (kind create/append): size and a device-redacted excerpt of the text about to be written.
+    preview?: { bytes: number; excerpt: string; existingBytes?: number } };
   observation?: Observation; // fresh state after the action, when cheap to include
 }
 
@@ -40,6 +42,8 @@ export interface AgentAction {
   args: Record<string, unknown>;
   expect?: Expectation;
   confirmed?: boolean; // set by the runner only after the user said yes
+  // file_write only: sent by the runner only when the client announced `write_preview`. Tells the device to challenge create/append first.
+  writePreview?: boolean;
 }
 
 export interface AgentDevice {
@@ -49,10 +53,10 @@ export interface AgentDevice {
 }
 
 export type AgentOutcome =
-  | { kind: "done"; summary: string }
-  | { kind: "failed"; reason: string }
+  | { kind: "done"; summary: string; verifiedWrites?: string[]; alreadyWrites?: string[] }
+  | { kind: "failed"; reason: string; code?: "unverified_write" | "file_case_conflict" | "browser_closed" | "append_mode_rejected" }
   | { kind: "ask"; question: string }
-  | { kind: "confirm"; prompt: string }
+  | { kind: "confirm"; prompt: string; stored?: string }
   | { kind: "cancelled" };
 
 export interface AgentStatus {

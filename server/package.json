@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "scripts": {
     "postinstall": "prisma generate",
@@ -16,7 +16,10 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:migrate:deploy": "prisma migrate deploy",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "verify": "npm run typecheck && npm test",
+    "activity:real-db": "bash scripts/activity-real-db.sh",
+    "asr:real": "tsx scripts/real-asr.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.20.0",

@@ -6,18 +6,19 @@ import type { LanguageCode } from "./languages.js";
 // generation itself already isn't (see docs/ARCHITECTURE.md). Machine/LLM-
 // translated for the 7 non-English languages — see i18n/messages.ts for the
 // same review caveat.
-const YES_WORDS: Record<LanguageCode, string[]> = {
-  en: ["yes", "yeah", "yep", "yup", "sure", "confirm", "confirmed", "okay", "ok", "go ahead", "do it", "please do"],
-  hi: ["हाँ", "हां", "जी हाँ", "ठीक है", "ठीक", "पक्का", "कर दो", "हाँ करो"],
-  es: ["sí", "si", "vale", "claro", "confirmo", "confirmado", "de acuerdo", "adelante", "hazlo"],
-  fr: ["oui", "ouais", "d'accord", "confirme", "confirmé", "vas-y", "fais-le", "ok"],
+export const YES_WORDS: Record<LanguageCode, string[]> = {
+  // In the recorded-speech evaluation "no" and "left" both became "yeah".
+  en: ["yes", "confirm", "confirmed", "go ahead", "do it", "please do"],
+  hi: ["हाँ", "हां", "जी हाँ", "ठीक है", "ठीक", "पक्का", "कर दो", "हाँ करो", "हाँ कर दो", "हां कर दो", "हां करो"],
+  es: ["sí", "si", "vale", "claro", "confirmo", "confirmado", "de acuerdo", "adelante", "hazlo", "sí adelante", "si adelante", "sí hazlo", "si hazlo", "sí claro", "si claro"],
+  fr: ["oui", "ouais", "d'accord", "confirme", "confirmé", "vas-y", "fais-le", "ok", "oui vas-y", "oui vas y", "oui fais-le"],
   de: ["ja", "jep", "klar", "bestätigt", "bestätige", "mach das", "leg los", "okay", "ok"],
-  it: ["sì", "si", "certo", "confermo", "confermato", "va bene", "vai", "fallo", "ok"],
-  pt: ["sim", "claro", "confirmo", "confirmado", "certo", "pode", "faça isso", "ok"],
+  it: ["sì", "si", "certo", "confermo", "confermato", "va bene", "vai", "fallo", "ok", "sì vai", "si vai", "sì fallo", "si fallo"],
+  pt: ["sim", "claro", "confirmo", "confirmado", "certo", "pode", "faça isso", "ok", "sim pode", "sim claro", "pode sim"],
   th: ["ใช่", "ตกลง", "โอเค", "ยืนยัน", "ทำเลย", "ได้"],
 };
 
-const NO_WORDS: Record<LanguageCode, string[]> = {
+export const NO_WORDS: Record<LanguageCode, string[]> = {
   en: ["no", "nope", "nah", "cancel", "stop", "don't", "do not", "never mind", "nevermind"],
   hi: ["नहीं", "मत करो", "रुको", "रद्द करो", "रहने दो"],
   es: ["no", "cancela", "cancelar", "para", "detente", "olvídalo", "déjalo"],
@@ -28,21 +29,63 @@ const NO_WORDS: Record<LanguageCode, string[]> = {
   th: ["ไม่", "ไม่ใช่", "ยกเลิก", "หยุด", "ไม่ต้อง"],
 };
 
-// Confirmed via real testing (English case): Whisper transcripts almost
-// always carry trailing punctuation ("Yes.") — stripping it is essential or
-// exact matches silently fail. "¿¡" covers Spanish's leading punctuation too
-// (only affects the leading side, not handled by a trailing strip, but a
-// leading "¿Sí?" is rare for a one-word confirmation reply — a real, small
-// residual gap, not worth a more elaborate parser for this deterministic
-// yes/no gate).
-function normalize(transcript: string): string {
-  return transcript.trim().toLowerCase().replace(/[.!?,]+$/, "");
+// Real bug caught by the WebSocket scenarios: "Are you sure?" authorized
+// close_app because "sure" appeared anywhere in the reply. Only whole
+// answers can authorize an action. Recognize a few common two-part replies.
+const FOLLOW_UPS = /^(?:yes|okay|ok) (?:please|go ahead|do it|please do|please go ahead|please do it)$/;
+
+type PendingTool = { name: string; args: unknown };
+
+function confirmsClose(answer: string, pending?: PendingTool): boolean {
+  if (pending?.name !== "close_app") return false;
+  const args = pending.args;
+  if (!args || typeof args !== "object" || !("app" in args) || typeof args.app !== "string") return false;
+  const app = args.app.trim().toLowerCase();
+  if (!/^[a-z0-9]+(?: [a-z0-9]+){0,2}$/.test(app)) return false;
+  const match = /^yes (?:please |go ahead and )?(?:close|terminate) (.+?)(?: now)?$/.exec(answer);
+  return !!match && (match[1] === app || match[1] === "it");
 }
 
-export function classifyConfirmation(transcript: string, language: string): "yes" | "no" | "unclear" {
-  const lang = (language in YES_WORDS ? language : "en") as LanguageCode;
-  const normalized = normalize(transcript);
-  if (YES_WORDS[lang].some((w) => normalized === w || normalized.startsWith(`${w} `))) return "yes";
-  if (NO_WORDS[lang].some((w) => normalized === w || normalized.startsWith(`${w} `))) return "no";
+export function classifyConfirmation(transcript: string, language: string, pending?: PendingTool): "yes" | "no" | "unclear" {
+  if (!Object.hasOwn(YES_WORDS, language) || transcript.length > 100) return "unclear";
+  const lang = language as LanguageCode;
+  const text = transcript.normalize("NFC").trim().toLowerCase().replace(/’/g, "'");
+  const words = ` ${text.replace(/[.!?¡¿,;:।]+/g, " ").replace(/\s+/g, " ")} `;
+  if (NO_WORDS[lang].some(phrase => words.includes(` ${phrase} `))) return "no";
+  // Keep questions, ellipses, quoted words and transcript boundaries ambiguous.
+  if (/[\r\n\u2028\u2029]/.test(text)) return "unclear";
+  const answer = text.replace(/¡/g, "").replace(/[.!।]$/, "").replace(/,\s*/g, " ").replace(/\s+/g, " ");
+  if (YES_WORDS[lang].includes(answer)) return "yes";
+  if (lang === "en" && (FOLLOW_UPS.test(answer) || confirmsClose(answer, pending))) return "yes";
   return "unclear";
+}
+
+const DECLINE_FILLER: Partial<Record<LanguageCode, RegExp>> = {
+  en: / (?:that|it|please|thanks|thank you)$/,
+  es: / (?:eso|esto|por favor)$/,
+  fr: / (?:ça|ca|s'il te plaît|s'il vous plaît)$/,
+  it: / (?:questo|quello|per favore)$/,
+  pt: / (?:isso|isto|por favor)$/,
+  de: / (?:das|bitte)$/,
+};
+
+// True only for a bare refusal ("no", "stop", "cancel that", "nein"): nothing but a no-word, plus a short English
+// filler. "No, use my launch notes" is NOT plain: it carries a correction that someone must act on.
+export function isPlainDecline(transcript: string, language: string): boolean {
+  if (!Object.hasOwn(NO_WORDS, language) || transcript.length > 40) return false;
+  const lang = language as LanguageCode;
+  const text = transcript.normalize("NFC").trim().toLowerCase().replace(/’/g, "'").replace(/[.!?¡¿,;:।]+/g, " ").replace(/\s+/g, " ").trim();
+  const bare = text.replace(DECLINE_FILLER[lang] ?? /$^/, "");
+  return NO_WORDS[lang].includes(bare);
+}
+
+// A short reply (at most three words, letters only) while a file write preview waits for its yes. It is not a yes (the caller
+// has already established that). With a no-word it is a decline; otherwise it is most likely a misheard approval such as
+// "Yaso." or "Yeah, so.", which must not reach the chat model (it would ask the user to confirm an action that no longer
+// exists). Longer, numeric or multi-sentence speech returns undefined and is left to the normal path.
+const SHORT_REPLY = /^[\p{L}\p{M}]+(?:[\s,'’-]+[\p{L}\p{M}]+){0,2}[.!?।]?$/u;
+export function shortFileApprovalReply(transcript: string, language: string): "decline" | "unclear" | undefined {
+  const text = transcript.trim();
+  if (!SHORT_REPLY.test(text)) return undefined;
+  return classifyConfirmation(text, language) === "no" ? "decline" : "unclear";
 }

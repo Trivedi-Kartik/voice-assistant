@@ -23,7 +23,8 @@ const actionResultSchema = z.object({
   ok: z.boolean(),
   message: z.string().max(20_000),
   data: z.unknown().optional(),
-  needsConfirmation: z.object({ prompt: z.string().max(500), kind: z.enum(["delete", "overwrite", "click", "screen", "clipboard", "shortcut"]).optional(), target: z.string().max(500).optional() }).optional(),
+  needsConfirmation: z.object({ prompt: z.string().max(500), kind: z.enum(["delete", "overwrite", "click", "screen", "clipboard", "shortcut", "restart_browser", "create", "append"]).optional(), target: z.string().max(500).optional(),
+    preview: z.object({ bytes: z.number().int().nonnegative(), excerpt: z.string().max(2000), existingBytes: z.number().int().nonnegative().optional() }).optional() }).optional(),
   observation: observationSchema.optional(),
 });
 
@@ -51,7 +52,14 @@ export class WsAgentDevice implements AgentDevice {
   act(action: AgentAction): Promise<ActionResult> {
     return this.request("act", { action }).then((r) => {
       const parsed = actionResultSchema.safeParse(r);
-      return parsed.success ? (parsed.data as ActionResult) : { ok: false, message: "The computer sent an unreadable result." };
+      if (!parsed.success) return { ok: false, message: "The computer sent an unreadable result." };
+      const result = parsed.data as ActionResult;
+      // "alreadyDone" is a claim only the server-side step ledger may make; a device cannot mark its own writes as skipped.
+      if (result.data && typeof result.data === "object" && "alreadyDone" in result.data) {
+        const { alreadyDone: _ignored, ...rest } = result.data as Record<string, unknown>;
+        return { ...result, data: rest };
+      }
+      return result;
     });
   }
 

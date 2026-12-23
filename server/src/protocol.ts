@@ -14,6 +14,8 @@ export type ClientMessage =
   | { type: "task_cancel" }
   // Sent once after auth_ok to say which optional features this client build supports. Older clients
   // never send it, so the server keeps behaving exactly as before for them (e.g. no audio).
+  // local_tts suppresses server speech even when assistant_audio is present.
+  // write_preview: the desktop can preview a PC-task text create/append and write only after a spoken yes.
   | { type: "client_hello"; features: string[] }
   // PC agent (Karvix 2): the device's answer to an agent_request (result shape depends on the kind).
   | { type: "agent_response"; taskId: string; requestId: string; result: unknown }
@@ -73,4 +75,6 @@ export interface AgentActionWire {
   args: Record<string, unknown>;
   expect?: AgentExpectationWire;
   confirmed?: boolean;
+  // `write_preview` handshake: sent only to a client that announced that feature, for file_write. Absent = old behaviour.
+  writePreview?: boolean;
 }

@@ -220,8 +220,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     riskLevel: "high",
     permissions: ["os-control", "screen-capture", "network"],
     confirmationPrompt: () =>
-      "This lets me click and type on your screen to do that — it can sometimes click the wrong thing, and " +
-      "you can say stop at any point. Go ahead?",
+      "For this task, I'll send screenshots to cloud AI and may click and type on your screen. " +
+      "I could click or type in the wrong place. Use the Stop button at any time. Go ahead?",
     inputSchema: {
       type: "object",
       properties: {

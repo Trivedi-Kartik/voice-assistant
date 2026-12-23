@@ -7,13 +7,15 @@ import { db } from "../db.js";
 // never affect the live turn.
 
 export type TaskStatus = "completed" | "paused" | "failed" | "cancelled";
-export type TaskStepKind = "tool_call" | "server_tool" | "automation" | "confirmation_gate" | "assistant_text";
+export type TaskStepKind = "tool_call" | "server_tool" | "automation" | "confirmation_gate" | "assistant_text" | "workflow_step";
 
 export interface TaskStepInput {
   kind: TaskStepKind;
   toolName?: string;
   resultOk?: boolean;
   resultMessage?: string;
+  stepKey?: string; // V4c-2 ledger, see stepLedger.ts
+  stepVerified?: boolean;
 }
 
 // One Task per Session.runTurn() call. `goal` is best-effort context (the
@@ -38,6 +40,8 @@ export async function appendTaskStep(taskId: string, stepIndex: number, step: Ta
       toolName: step.toolName,
       resultOk: step.resultOk,
       resultMessage: step.resultMessage,
+      stepKey: step.stepKey,
+      stepVerified: step.stepVerified ?? false,
     },
   });
 }

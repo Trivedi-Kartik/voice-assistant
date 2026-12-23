@@ -13,6 +13,23 @@ const history: ChatMessage[] = [
 ];
 
 describe("provider allowlist", () => {
+  it("offers Groq for PC tasks and sends just the selected model and credentials to Groq", async () => {
+    expect(PROVIDER_IDS).toContain("groq");
+    const send = vi.fn<typeof fetch>(async () => json({ choices: [{ message: { content: "Ready" } }] }));
+    const planner = buildProviderPlanner("groq", "openai/gpt-oss-20b", "fixture-key", send);
+    await planner.next(history);
+    expect(send).toHaveBeenCalledTimes(1);
+    const [url, init] = send.mock.calls[0];
+    expect(url).toBe("https://api.groq.com/openai/v1/chat/completions");
+    expect(init?.headers).toMatchObject({ Authorization: "Bearer fixture-key" });
+    expect(JSON.parse(String(init?.body))).toMatchObject({ model: "openai/gpt-oss-20b", tool_choice: "auto" });
+  });
+  it.each(["openai", "anthropic"] as const)("blocks redirects before disclosing %s credentials", async (id) => {
+    const send = vi.fn<typeof fetch>(async () => { throw new Error("fixture redirect"); });
+    await expect(buildProviderPlanner(id, "m", "fixture-key", send).next(history)).rejects.toBeInstanceOf(PlannerError);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][1]?.redirect).toBe("error");
+  });
   it("only ever talks to fixed https hosts (no user-supplied URL, so no SSRF)", () => {
     for (const id of PROVIDER_IDS) expect(PROVIDERS[id].base).toMatch(/^https:\/\/[a-z0-9.-]+\//);
     expect(PROVIDER_IDS).not.toContain("custom");

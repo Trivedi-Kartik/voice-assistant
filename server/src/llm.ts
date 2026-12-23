@@ -1,4 +1,6 @@
 import Groq from "groq-sdk";
+import { addGroqTokens } from "./turnUsage.js";
+import { withGroqKey } from "./groqPool.js";
 import type { ToolSchema } from "./tools/schemas.js";
 import { isGroqRateLimit, isRetryableToolUseFailure, getRetryAfterSeconds, sleep } from "./groqErrors.js";
 
@@ -32,7 +34,9 @@ export interface LlmStepResult {
 // tool_use_failed retry logic below was tuned against Llama 3.3's specific
 // failure rate and needs re-verification against real usage on this model,
 // not assumed to carry over unchanged.
-export const DEFAULT_CHAT_MODEL = "openai/gpt-oss-120b";
+// Karvix never switches models by itself. GROQ_CHAT_MODEL is a manual override (for example openai/gpt-oss-20b, which has its
+// own daily quota when the free daily limit of the default model is used up). Unset or empty means the default.
+export const DEFAULT_CHAT_MODEL = process.env.GROQ_CHAT_MODEL || "openai/gpt-oss-120b";
 const MODEL = DEFAULT_CHAT_MODEL;
 
 // Without retrying, both failure modes below surfaced to users as an
@@ -54,7 +58,7 @@ const MAX_SHORT_RATE_LIMIT_WAIT_SECONDS = 5;
 // responsible for running the loop — sending tool_call to the client, awaiting
 // tool_result, appending it, and calling this again — since that round-trip has to
 // cross the WebSocket to the device that actually executes tools.
-export async function runLlmStep(
+async function runLlmStepWithKey(
   apiKey: string,
   messages: ChatMessage[],
   tools: ToolSchema[],
@@ -101,6 +105,7 @@ export async function runLlmStep(
     }
   }
 
+  addGroqTokens(completion.usage);
   const choice = completion.choices[0];
   if (!choice?.message) {
     throw new Error("Groq returned no completion choice");
@@ -139,4 +144,14 @@ function safeParseArgs(raw: string): unknown {
   } catch {
     return {};
   }
+}
+
+// Shared-key failover (groqPool.ts): a rate-limited shared key is retried with the second shared key.
+export function runLlmStep(
+  apiKey: string,
+  messages: ChatMessage[],
+  tools: ToolSchema[],
+  opts: { model?: string; retryToolUseFailures?: boolean } = {}
+): Promise<LlmStepResult> {
+  return withGroqKey(apiKey, (key) => runLlmStepWithKey(key, messages, tools, opts));
 }

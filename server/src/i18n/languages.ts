@@ -1,5 +1,6 @@
-// Exactly the 8 languages Meta officially validated Llama 3.3 70B on (our
-// Groq model, see llm.ts) — Whisper and TTS both support far more, but the
+// The 8 languages Meta validated Llama 3.3 70B on. The live model is now
+// openai/gpt-oss-120b (see llm.ts); its quality on these languages is not
+// separately validated here (unverified). Whisper and TTS both support far more, but the
 // LLM is the real bottleneck: it decides intent and which tool to call, and
 // tool-calling reliability is already a soft spot in English alone (see
 // docs/ARCHITECTURE.md "Known reliability limitation"). Going beyond this

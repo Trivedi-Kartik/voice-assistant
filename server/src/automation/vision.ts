@@ -1,4 +1,5 @@
 import Groq from "groq-sdk";
+import { addGroqTokens } from "../turnUsage.js";
 import type { AutomationAction } from "../protocol.js";
 
 // Same model as vision.ts's describeImage (kept in sync — see that file's
@@ -91,6 +92,7 @@ export async function decideNextAction(
       },
     ],
   });
+  addGroqTokens(completion.usage);
   const raw = completion.choices[0]?.message?.content ?? "";
   return parseAction(raw);
 }
