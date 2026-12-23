@@ -8,7 +8,7 @@ Every currently-shipped capability, classified per the Phase 0 prompt's categori
 | Refresh token rotation + theft detection | `server/src/auth/refreshTokens.ts` | Preserve as-is | Do not touch without a specific finding |
 | WS ticket exchange | `server/src/auth/wsTicket.ts`, `ws/server.ts` | Preserve as-is | |
 | BYOK Groq key (encrypt/store/resolve) | `server/src/groqKey.ts`, `crypto.ts` | Preserve as-is | Cost model depends on this exactly as built |
-| Daily turn cap / shared-key quota | `server/src/rateLimit.ts` | Preserve as-is, refactor later | Works; `recordUsage`'s token/STT-second fields are unpopulated dead weight worth cleaning up whenever this file is next touched |
+| Daily turn cap / shared-key quota | `server/src/rateLimit.ts` | Preserve | Redis gates turns independently of the daily Postgres Groq usage counters. |
 | Per-user concurrency lock | `server/src/ws/userLock.ts` | Refactor (before any horizontal scaling) | In-memory only; must move to Redis before more than one server process ever runs |
 | Push-to-talk hotkey trigger | `agent/src/main/hotkey/` | Preserve as-is | `TriggerSource` abstraction already supports a second (wake-word) implementation without changes here |
 | Continuous conversation (always-on resume, silence detection) | `agent/src/renderer/App.tsx`, `audio/silenceDetector.ts` | Preserve as-is, needs real-hardware tuning | Mechanism is sound; RMS thresholds are unverified against varied real mic/room conditions per its own code comments |

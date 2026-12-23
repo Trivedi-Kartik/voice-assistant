@@ -2,7 +2,7 @@
 
 ## 1. Prerequisites
 
-- Node.js 20+ (`node -v`)
+- Node.js 24 LTS (`node -v`) for both packages, matching the deployment image and desktop CI
 - A free [Groq API key](https://console.groq.com/keys)
 - A free [Neon](https://neon.tech) Postgres database (pooled connection string)
 - A free [Upstash](https://upstash.com) Redis database

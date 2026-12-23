@@ -4,6 +4,140 @@ All notable changes to this project are logged here, most recent first.
 This file is updated every time we add or change something — treat it as the
 source of truth for "what actually exists right now" vs. the Roadmap's "what's next."
 
+## 2026-12-23 — Optional third shared Groq key
+
+`GROQ_API_KEY_3` is read like `GROQ_API_KEY_2`: a third shared key in the failover pool (`server/src/groqPool.ts`, `server/src/env.ts`). A call that hits a daily rate limit moves on to the next key that is not known to be exhausted, in any order. A user's own (BYOK) key is still never in the pool. The test launcher `agent/eval/e2e-voice-local-groq.sh` passes `KARVIX_TEST_GROQ_API_KEY_3` through. Optional: nothing changes when it is unset.
+
+## 2026-12-23 — Misheard file approvals and combined note-and-reminder appends
+
+A spoken yes that Whisper returns as a short phrase such as "Yeah, so." (up to three words, letters only) now cancels a pending file preview and asks the user to repeat the file request. Before, only a single word did, and the chat model then asked the user to confirm an action that no longer existed. A combined request to append to a desktop note and set a reminder now plans in append-only mode like the standalone form, so the planner can no longer turn it into an overwrite prompt. A short reply that holds a no-word during a file preview is now spoken as a decline, and the rule is one function, `shortFileApprovalReply`, tested in all 8 languages. Covered by new cases in `server/src/ws/server.e2e.test.ts` and `server/src/i18n/confirmation.test.ts`. After a corrected append of a combined note-and-reminder request the reply now says the reminder was not set (new `appendReminderNotSet` message in all 8 languages, seven machine translated), unless a verified reminder was already set that turn. Hosted rerun of Daily seed 42 passed 5/5; seed 43 still pending. See `docs/testing/EVIDENCE.md`.
+
+## 2026-12-22 — Protect desktop appends and refresh corrected previews
+
+A standalone English request to append to a desktop `.txt` file can only use append mode with a preview-capable client. The planner gets one chance to correct an incompatible action. A supported destination-only correction cancels the original approval and requests a fresh preview of the same bytes at the new filename. The corrected write still needs a later yes, and withdrawing preview capability stops it.
+
+On the recognized standalone and note-plus-reminder requests, the tool loop withholds model-generated approval prose if there is no action and retries the note portion once through the PC task tool. A verified standalone duplicate gets a fixed reply. Hosted correction and all five Daily seed 42 cases passed after these changes.
+
+## 2026-12-22 — Stop PC tasks when their Chrome tab closes
+
+The PC agent keeps browser actions and spoken approvals on the task's selected tab. Closing it ends the task with a message asking the user to check whether the last action took effect. A fresh request can open a tab again. Real headless Chrome and the WebSocket fixture cover interrupted navigation and approval. The packaged Linux fixture passed interrupted approval and recovery with scripted recognition and inference. Live-voice acceptance remains open.
+
+## 2026-12-22 — Hosted V4 acceptance runner
+
+The hosted runner accepts an exact dictated list with its localized conjunction, while still checking the destination with case intact and rejecting extra words. It restores the practice files required by filtered scenarios, checks the exact bytes written from the approved preview, and can run a combined request or a spoken destination correction against independently staged notes. The repeat check looks for unchanged files, no dispatched write, and a response that reports the existing change.
+
+## 2026-12-20 — V4b/V4c merged, security-review fixes
+- Preview before a note is created or appended (desktop announces `write_preview` in beta): the assistant says the file, the size and the start of the text, and writes only after a spoken yes. Fixed after review: the spoken excerpt is not kept in history or the database; credential words in 8 languages and hidden characters are handled; the flag is per request.
+- After two or more note/reminder steps a fixed sentence says what was verified, what was already there, or what is uncertain (8 languages, machine-translated, needs native review).
+- A repeated identical note or reminder is not done twice within an hour; asking again in a new request does it once. Not skipped after the file was deleted, moved or overwritten, or after a reminder has fired. Needs migration `20261220120000_add_task_step_ledger` applied BEFORE deploying the server.
+- Security: `resume` only accepts a conversation the user owns (was open to any id).
+- Test harness: the voice matrix now exits 1 when a check fails.
+
+## 2026-12-20 — Approvals: Spanish "¡" and natural two-word yes in es/fr/it/pt/hi
+- Found by speaking phrases through real Whisper: "¡Para!" and "¡Sí!" were not understood, and "Sí, adelante", "Sim, pode", "Oui, vas-y", "Sì, vai", "हाँ, कर दो" were not accepted as yes. Fixed in `server/src/i18n/confirmation.ts`; a bare decline now also tolerates per-language fillers ("cancela eso", "annule ça"). Loose matching is still refused ("yes, but…" never approves).
+- New: `npm run asr:real` (server) and `agent/test/silenceDetectorLanguages.test.js`.
+
+## 2026-12-20 — V4a: declining a pending PC approval ends the task
+- A reply that is not an exact yes now cancels the pending task, tells the device it ended, and never reaches the PC planner. A bare no/stop/cancel gets a fixed spoken line in the user's language; corrections go to the main model once. (`server/src/ws/session.ts`, `server/src/i18n/confirmation.ts`, `messages.ts`)
+- Fix: short spoken answers ("Yes", "Stop") often never ended the recording; the silence detector now samples every 25 ms and arms after 250 ms (`agent/src/renderer/audio/silenceDetector.ts`). A very quiet one-syllable "Stop." can still be missed.
+- Tests: `agent/test/silenceDetector.test.js` (real Chrome, 72 variations); `docs/testing/COVERAGE_MATRIX.md` (what is and is not covered per user type).
+
+## 2026-12-20 — V3: Activity shows what happened, and does not overstate it
+
+The desktop has an Activity panel listing the last 20 turns as completed, partly completed, paused, stopped or outcome unknown, with translated action names and a "check what changed before repeating" hint (no replay button). Server: `GET /auth/me/activity` reads the existing task tables for the signed-in account only and returns no transcript, messages, paths, arguments or ids of other accounts. Two recorder fixes make "Completed" trustworthy: a turn that runs out of steps with no reply is now recorded as failed, and a turn is closed only after all its step rows are written (a lost row records it as failed). Plan: [Activity](plans/2026-12-20-activity.md). Evidence: [V3](testing/EVIDENCE.md#2026-12-20--v3-activity). Verified locally in the real Electron app (17/17). Not verified: Windows, the packaged installer, screen readers, people.
+
+## 2026-12-20 — Claude Code agent roles
+
+Added three Claude Code agents (`architect`, `security-reviewer`, `qa-engineer`). AGENTS.md was cut from about 16 KB to about 12 KB, the PC-agent capability and eval details moved to `docs/flows/pc-task-agent.md`, a Tier 1-3 process (proportional to the change) replaced the one-size ritual, `.agents/skills` became a symlink to `.agent/skills` (one copy for Claude and Codex), a shared-workflow section was added, and `.claude/settings.json` now pre-allows `npm run verify`. Tooling only; no product code changed. Checks run: `npm run verify` in server (479 tests) and agent (97 tests), both green.
+
+## 2026-12-20 — Verify reminder saves
+
+Karvix checks that the scheduler's local store contains exactly one pending record with the new reminder ID, requested message and due time. An uncertain save stops the turn without replaying the request. Both the voice reply and invocation audit require proof. Update the desktop first so it can supply proof to the server. [Test evidence](testing/EVIDENCE.md#2026-12-20--verified-reminder-saves)
+
+## 2026-12-20 — Verify PC file writes before reporting success
+
+The desktop now reads back the changed UTF-8 bytes and checks the final file length and identity. Overwrite approval applies once to the same task, file version and replacement text. The runner stops if evidence is missing, a check fails or a reply is lost. It asks the user to inspect the file before retrying. Update the desktop before the server because older clients may write successfully without returning proof. [Local checks and limitations](testing/EVIDENCE.md#2026-12-20--verified-pc-file-writes)
+
+## 2026-12-20 — Spoken approvals expire after one minute
+
+An abandoned confirmation could stay active until the next voice turn. The server now closes pending tool, PC and automation approvals after 60 seconds and explains late affirmative replies in all eight supported languages. Changing conversation cancels outstanding work, and a changed language invalidates approval at the next language refresh. A new request can proceed immediately. Ordinary questions keep their existing behavior. The cutoff includes transcription and persistence time. Local socket checks use simulated provider replies, so real speech latency still needs measurement.
+
+## 2026-12-20 — Voice approvals, task consent and Stop
+
+Karvix checks the complete spoken reply before executing a pending action. The desktop setting enables screen tasks and each task asks separately before screen use. The eight localized launch prompts describe cloud screenshots and the Stop button. Stop discards buffered audio, invalidates pending approvals, ends device waits and suppresses late model actions. It cannot undo a dispatched action.
+
+[Recorded speech results](testing/CONFIRMATIONS.md) show a substantial cost in missed approvals. Release validation remains open.
+
+## 2026-12-19 — Review and forget saved preferences
+
+Settings → Saved memories lets users reveal, page through and hide their preferences. Forget opens a native confirmation for one record. Deletion removes the preference and its embedding while leaving chat history intact. The authenticated endpoints use the existing memory table. Deploy the server update before the desktop client.
+
+## 2026-12-19 — Kokoro readiness and local voice preview
+
+Settings → Voice shows preparation, readiness, setup failure or text-only language status. A short local preview works while idle and stops before microphone capture. Home shows a notice when voice playback is unavailable or preparing.
+
+## 2026-12-19 — Daily usage in desktop Settings
+
+The signed-in account can request its UTC-day voice turn count, audio seconds and Groq input and output tokens. The read-only endpoint uses the existing usage table, with no additional model calls. Deploy the server before the desktop update. Older servers show a retryable error in the card.
+
+## 2026-12-19 — Local playback skips server speech synthesis
+
+The desktop announces `local_tts` alongside `assistant_audio` on every hello. Updated servers send text without invoking the optional speech service for these clients. Older clients can still use server speech. Deploy the server update first to avoid unused speech generation during rollout. Transcription and model calls are unchanged.
+
+## 2026-12-19 — Screen opt-in, desktop themes, icon and local voice
+
+- Screen access starts off without an explicit saved grant. Consent and Settings explain the device-wide choice. Capture and screen-driven actions recheck authorization. Settings offers retry on failed reads and writes.
+- Settings offers Light, Dark and System. The local renderer remembers the choice. Assistant messages have their own background. The window, tray and builder use the same K and spark as the app.
+- Desktop replies play only through installed Kokoro. Missing or invalid audio ends listening with the reply visible. German and Thai are text-only with this model. Servers configured for optional voice can still produce unused audio.
+
+## 2026-12-19 — Keyboard navigation in desktop panels
+
+Settings now has a localized section menu. Jumping preserves drafts and focuses the chosen heading. Form labels target their controls. Settings, Help and Automation use native modal dialogs to keep keyboard focus off the underlying home screen. Escape closes Settings and Help. Automation retains its Stop action and stays open while running.
+
+## 2026-12-19 — Shared Karvix desktop theme
+
+The main window uses a shared teal mark, warm background and illustrated landscape. The home screen offers six localized phrases in two groups, then keeps the mic or Stop control below the conversation. Loading, consent, account access, Settings, Help and automation share the palette. Switching account modes clears the password and previous error. Close controls sit outside the scrolling panel content. Chrome tests cover keyboard activation, isolated example browsing and narrow layouts. Physical microphone and Windows appearance remain unverified.
+
+## 2026-12-19 — Direct English desktop commands
+
+Short app launches, volume up/down and simple relative reminders can reach the existing desktop tools without a reasoning request. The server still transcribes speech and checks device support. A review and WebSocket regression test caught device-provided text being repeated as the assistant's own response. Direct replies now use fixed wording with validated command fields. The Linux fixture checks that the reminder is scheduled and fires. Windows media keys and physical microphone input remain unverified.
+
+## 2026-12-19 — Voice usage counters
+
+The local Electron workflow passed while database usage stayed at zero because the session always submitted an empty delta. The server now collects Groq token counts and rounded transcription duration across each voice turn. The fixture checks Postgres against the provider log. Separate tests cover simultaneous sessions and partial turns. Personal and shared Groq usage remain combined.
+
+## 2026-12-19 — Electron 45.8.0 and Node 24
+
+Desktop CI and the two server container stages now use Node 24. Both container installs use the committed lockfile. Electron 45 typechecking exposed synchronous clipboard assumptions in the regular tool and PC skills. Both readers now await text. The writer awaits completion before reporting success. A synthetic rejection caught the old premature success. The isolated Linux workflow passed 26 checks on each runtime, and the rebuilt server reached readiness with fresh Postgres and Redis. Windows and packaged builds remain unverified.
+
+## 2026-12-19 — Personal Groq model for PC tasks
+
+Users can choose Groq separately for beta PC planning. A Chrome test caught a draft key staying in the form after a provider switch. The form now clears the model and key together, locks edits while saving and explains the separate quotas in eight languages. Planner requests reject redirects. Local tests passed with synthetic keys. Actual provider access and model performance remain unverified.
+
+## 2026-12-19 — Stop a PC task when the device reply is lost
+
+Scripted tests showed that a missed reply could lead to a second append, and a rejected optional check could appear successful. The runner now stops in both cases and respects cancellation. All 303 server tests passed. Live desktop disconnects and malformed replies returned as ordinary failures remain unverified.
+
+## 2026-12-15 — Live browser outcomes and visible desktop test
+
+A live retail page returned an HTTP error document and the dedicated browser reported that the site opened. Another live page briefly moved before its consent overlay restored the viewport. The browser now reports the HTTP error and checks the settled position before saying it scrolled. A visible Electron fixture also opened the public MDN accessibility page in a temporary Chrome profile and captured the request and response in Karvix.
+
+## 2026-12-15 — Spoken Stop during English replies
+
+Karvix can listen for “Stop” locally during an active English reply. A match ends the conversation and discards queued speech. The pinned English keyword model runs in a separate desktop process. Playback continues if that process is unavailable, and the microphone capture closes. The Linux Electron fixture matched injected speech during Kokoro playback, stopped the active chunk and released the test microphone. Physical microphone, room echo and installed builds still need live checks.
+
+## 2026-12-14 — Voice cancellation and desktop workflow evidence
+
+Stopping a voice turn now suppresses a late scripted Chrome reply. A blocked concurrent turn cannot reset the active turn's cancellation or replace its timer. Stopping a paused PC task clears its pending confirmation. The server suite passed 300 tests, including regressions for these cases. The isolated Linux frontend also verified that a voice turn scheduled a reminder and appended a line to an existing notes file. The negative fixture failed both outcome checks when the assistant claimed success without running the tools.
+
+Linux accessibility typing now checks for a single active window and ties the edit to that frame and field. The local read-aloud test also caught a disabled mic button during playback. The button now uses the existing Stop action during playback and thinking. The local frontend passed 26 checks, including chunked playback and interruption, the reminder scheduler, an isolated GNOME dark-mode change, checkout with a spoken yes, and drafting from a signed-in synthetic CRM case.
+
+## 2026-12-14 — Browser navigation reports what moved
+
+The dedicated Chrome session used to report success when a short page did not scroll or a new tab had no Back history. The browser adapter now checks the viewport position and resulting history entry. The new Chrome regression failed on the old Back behavior and passes with the fix, including same-URL history and scrolling in both directions. Desktop verification passed all 28 tests.
+
+The Linux Electron frontend test now uses a temporary home and a local backend. Browser opening passed with an independent Chrome window and fixture HTTP request. The same test failed when the assistant claimed success without opening anything. These runs used synthetic speech and model fixtures. Everyday Chrome keyboard navigation and the packaged app still need live verification.
+
 ## 2026-11-15 — Design phase: the whole app gets a premium, calmer visual layer
 
 Scope: the product's only frontend is the Electron window (React + plain CSS tokens; no Tailwind/ShadCN/animation libraries),
