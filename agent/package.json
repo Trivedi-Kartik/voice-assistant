@@ -12,11 +12,11 @@
     "dev:renderer": "vite",
     "dev:electron": "wait-on -t 60000 tcp:5173 dist/main/index.js && electron .",
     "build": "npm run build:renderer && npm run build:main",
-    "build:main": "tsc -p tsconfig.main.json && node scripts/copy-assets.js",
+    "build:main": "tsc -p tsconfig.main.json && tsc -p tsconfig.extension.json && node scripts/copy-assets.js",
     "build:renderer": "vite build",
     "start": "electron .",
     "package": "npm run build && electron-builder",
-    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit && tsc -p tsconfig.extension.json --noEmit",
     "test": "npm run build:main && node --test \"test/**/*.test.js\"",
     "verify": "npm run typecheck && npm test"
   },

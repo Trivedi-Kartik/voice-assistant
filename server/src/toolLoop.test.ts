@@ -12,6 +12,7 @@ vi.mock("./memory/conversationStore.js", () => ({ appendMessage: vi.fn().mockRes
 
 const { runLlmStep } = await import("./llm.js");
 const { runToolLoop } = await import("./toolLoop.js");
+const { getMessages } = await import("./i18n/messages.js");
 
 function llmToolCalls(calls: { id: string; name: string; args: unknown }[]) {
   return { assistantMessage: { role: "assistant" as const, content: "", tool_calls: [] }, toolCalls: calls };
@@ -603,5 +604,47 @@ describe("V4c-1 deterministic outcome summary", () => {
     const deps = makeDeps({ language: "es", capabilities: ["pc_agent", "set_reminder"], handleServerTool: vi.fn().mockResolvedValue(noteOk), dispatchToolCall: vi.fn().mockResolvedValue(remOk) });
     await runToolLoop(deps);
     expect(spoken(deps)).toBe("Guardé la nota todo.txt. El recordatorio está programado y confirmado.");
+  });
+});
+
+describe("opening a browser page never lets the model report what is on it", () => {
+  // Found with the real model: after web_search it stated an invented price, match result and weather.
+  for (const [name, args] of [["web_search", { query: "weather tokyo" }], ["open_url", { url: "https://example.com" }]] as const) {
+    it(`${name}: speaks a fixed line and keeps the invented answer out of history`, async () => {
+      const deps = makeDeps({ language: "es" });
+      vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([{ id: "c1", name, args }])).mockResolvedValueOnce(llmText("It is 22 degrees."));
+      await runToolLoop(deps);
+      const said = deps.sent.find((m) => m.type === "assistant_text") as { text: string };
+      expect(said.text).toBe(getMessages("es").openedInBrowser);
+      expect(JSON.stringify(deps.history)).not.toContain("22 degrees");
+    });
+  }
+
+  it("with the PC agent, tells the model it has not seen the page and lets it read it with pc_task", async () => {
+    const deps = makeDeps({ capabilities: ["pc_agent", "open_url"], handleServerTool: vi.fn().mockResolvedValue({ ok: true, message: "The kettle costs 1499." }) });
+    vi.mocked(runLlmStep)
+      .mockResolvedValueOnce(llmToolCalls([{ id: "c1", name: "open_url", args: { url: "https://example.com" } }]))
+      .mockResolvedValueOnce(llmToolCalls([{ id: "c2", name: "pc_task", args: { goal: "read the kettle price" } }]))
+      .mockResolvedValueOnce(llmText("The kettle costs 1499."));
+    await runToolLoop(deps);
+    const opened = deps.history.find((m) => m.role === "tool" && m.tool_call_id === "c1") as { content: string };
+    expect(opened.content).toMatch(/not seen the page.*pc_task/i);
+    expect((deps.sent.find((m) => m.type === "assistant_text") as { text: string }).text).toBe("The kettle costs 1499.");
+  });
+
+  it("with the PC agent, an invented answer is still replaced, with an offer to read the page", async () => {
+    const deps = makeDeps({ capabilities: ["pc_agent", "open_url"], dispatchToolCall: vi.fn().mockResolvedValue({ ok: true, message: "Opened.", data: { readable: true } }) });
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([{ id: "c1", name: "open_url", args: { url: "https://example.com" } }])).mockResolvedValueOnce(llmText("It costs 5."));
+    await runToolLoop(deps);
+    expect((deps.sent.find((m) => m.type === "assistant_text") as { text: string }).text).toBe(getMessages("en").openedCanRead);
+  });
+
+  it("keeps the model's own reply when another tool also ran", async () => {
+    const deps = makeDeps();
+    vi.mocked(runLlmStep)
+      .mockResolvedValueOnce(llmToolCalls([{ id: "c1", name: "web_search", args: { query: "x" } }, { id: "c2", name: "open_app", args: { app: "spotify" } }]))
+      .mockResolvedValueOnce(llmText("Searched and opened Spotify."));
+    await runToolLoop(deps);
+    expect(deps.sent).toContainEqual({ type: "assistant_text", text: "Searched and opened Spotify." });
   });
 });

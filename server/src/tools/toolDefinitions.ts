@@ -71,7 +71,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     id: "web_search",
-    description: "Search the web for a query in the user's default browser.",
+    description: "Search the web for a query in the browser. It only shows the results to the user; you cannot read them.",
     kind: "client",
     riskLevel: "low",
     permissions: ["network"],
@@ -85,7 +85,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     id: "open_url",
-    description: "Open a specific URL in the user's default browser.",
+    description: "Open a specific URL in the browser. It only shows the page to the user; you cannot read it.",
     kind: "client",
     riskLevel: "low",
     permissions: ["network", "process-launch"],
@@ -236,6 +236,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       "Carry out a task on the user's computer that takes several steps across files, apps and windows — e.g. " +
       "'open notepad, add buy milk to my shopping list and save it', 'make a folder called Taxes in Documents and move " +
       "my PDFs there', 'copy what's on my clipboard into a new note'. Describe the full goal in the user's words. " +
+      "Also use this whenever the user wants to be told something from a website or search ('open this page and tell me the price'): web_search and open_url only open a page and cannot read it. Use this too for the page the user is already looking at ('read this page', 'what does this tab say', 'click that button'). " +
       "For a single simple action (just opening an app, a web search, one URL, a reminder) use those tools instead.",
     kind: "agent",
     // Not gated as a whole: the agent confirms each risky step (delete/send/buy/overwrite) with the user itself.

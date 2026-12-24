@@ -54,7 +54,10 @@ export function classifyConfirmation(transcript: string, language: string, pendi
   if (NO_WORDS[lang].some(phrase => words.includes(` ${phrase} `))) return "no";
   // Keep questions, ellipses, quoted words and transcript boundaries ambiguous.
   if (/[\r\n\u2028\u2029]/.test(text)) return "unclear";
-  const answer = text.replace(/¡/g, "").replace(/[.!।]$/, "").replace(/,\s*/g, " ").replace(/\s+/g, " ");
+  let answer = text.replace(/¡/g, "").replace(/[.!।]$/, "").replace(/,\s*/g, " ").replace(/\s+/g, " ");
+  // Whisper keeps spoken fillers. A leading "um"/"uh"/"er" is not a doubt about the answer, so "Um, yes please" is a yes, while
+  // "um", "um, maybe" and "um yes but wait" stay unclear (the rest must still be an exact yes).
+  if (lang === "en") answer = answer.replace(/^(?:(?:um+|uh+|er+m?)(?:\.{2,}|…)?\s+)+/, "");
   if (YES_WORDS[lang].includes(answer)) return "yes";
   if (lang === "en" && (FOLLOW_UPS.test(answer) || confirmsClose(answer, pending))) return "yes";
   return "unclear";

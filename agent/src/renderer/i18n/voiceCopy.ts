@@ -58,14 +58,14 @@ export function settingsJump(language: string): string {
 }
 
 const unavailable: Record<LanguageCode, string> = {
-  en: "Kokoro voice unavailable. Read the reply in the chat.",
-  hi: "कोकोरो की आवाज़ उपलब्ध नहीं है। जवाब चैट में पढ़ें।",
-  es: "La voz de Kokoro no está disponible. Lee la respuesta en el chat.",
-  fr: "La voix Kokoro est indisponible. Lisez la réponse dans le chat.",
-  de: "Kokoro ist nicht verfügbar. Lies die Antwort im Chat.",
-  it: "Voce Kokoro non disponibile. Leggi la risposta nella chat.",
-  pt: "Voz do Kokoro indisponível. Leia a resposta no chat.",
-  th: "เสียง Kokoro ไม่พร้อมใช้งาน อ่านคำตอบในแชต",
+  en: "I can't speak right now. Read the reply in the chat.",
+  hi: "अभी आवाज़ नहीं चल रही है। जवाब चैट में पढ़ें।",
+  es: "Ahora no puedo hablar. Lee la respuesta en el chat.",
+  fr: "Je ne peux pas parler pour le moment. Lisez la réponse dans le chat.",
+  de: "Ich kann gerade nicht sprechen. Lies die Antwort im Chat.",
+  it: "Al momento non posso parlare. Leggi la risposta nella chat.",
+  pt: "Não consigo falar agora. Leia a resposta no chat.",
+  th: "ตอนนี้ยังพูดไม่ได้ อ่านคำตอบในแชต",
 };
 
 export function voiceUnavailable(language: string) {

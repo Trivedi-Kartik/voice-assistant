@@ -3,6 +3,7 @@ import type { ChatMessage } from "../llm.js";
 import { AGENT_ACTION_NAMES, VISION_CLICK_ENABLED } from "./actions.js";
 import { classifyAction } from "./safety.js";
 import { confirmPrompt } from "./confirmPrompts.js";
+import { withTabWords } from "./tabWords.js";
 import { writePreviewPrompt } from "./writePreviewPrompts.js";
 import { redirectedAppendName } from "./desktopAppend.js";
 import { getMessages } from "../i18n/messages.js";
@@ -10,6 +11,7 @@ import { buildAgentSystemPrompt, type Planner } from "./planner.js";
 import type { ActionResult, AgentAction, AgentDevice, AgentOutcome, AgentStatus, Observation } from "./types.js";
 
 // Actions that send something to (or navigate toward) the outside world.
+const FIRST_QUESTIONS = new Set(["site", "front_tab", "own_window"]);
 const OUTBOUND_ACTIONS = new Set(["web_open", "open_url", "web_fill", "web_press", "web_click"]);
 
 export const AGENT_LIMITS = {
@@ -84,6 +86,8 @@ export interface AgentRunnerOptions {
   writePreview?: boolean;
   appendOnly?: boolean;
   standaloneAppend?: boolean;
+  /** The user's own words: they alone choose the tab. */
+  said?: string;
   /** The request that started this task also asked for a reminder that has not been set. */
   withReminder?: boolean;
   onStatus?: (s: AgentStatus) => void;
@@ -106,6 +110,8 @@ export class AgentRunner {
   private startedAt = 0;
   private cancelled = false;
   private pending?: Pending;
+  private answeredTarget?: string;
+  private answeredKind?: string; // what the last device question was about
   // The user agreed (once, by voice) that this task may look at their screen and use the mouse. Per task, never persisted.
   private screenConsent = false;
   // Private data (clipboard / a file's contents) has been read into this task. From then on, going OUT to a website needs a
@@ -363,7 +369,7 @@ export class AgentRunner {
     this.opts.onStatus?.({ state: "step", text: describe(action) });
     let result: ActionResult;
     try {
-      result = await this.opts.device.act(action.name === "file_write" && this.opts.writePreview ? { ...action, writePreview: true } : action);
+      result = await this.opts.device.act(action.name === "file_write" && this.opts.writePreview ? { ...action, writePreview: true } : { ...action, args: withTabWords(action.name, action.args, this.opts.said ?? "") });
     } catch {
       // Real bug, caught by a lost-reply test: the planner could repeat a completed append.
       if (this.cancelled) return this.end({ kind: "cancelled" });
@@ -412,13 +418,23 @@ export class AgentRunner {
         return this.unverifiedWrite();
       }
     }
-    if (result.needsConfirmation && !action.confirmed) {
+    // A yes to "use this site?" or "read this tab?" can uncover the step's own question. That one is asked too, never assumed.
+    const next = result.needsConfirmation?.kind;
+    if (result.needsConfirmation && (!action.confirmed || (this.answeredKind !== undefined && FIRST_QUESTIONS.has(this.answeredKind) && (next !== this.answeredKind || result.needsConfirmation.target !== this.answeredTarget)))) {
+      action = { ...action, confirmed: undefined };
       const nc = result.needsConfirmation;
-      const prompt = nc.kind && nc.kind !== "create" && nc.kind !== "append" && nc.target ? confirmPrompt(nc.kind, nc.target, this.opts.language) : nc.prompt;
+      // The device reports a key press as kind "click". The key comes from the model, so only known ones are spoken.
+      const pressed = typeof action.args.key === "string" ? action.args.key : "";
+      const key = ["Space", "Delete", "Backspace"].find((k) => k === (pressed.trim() || (pressed && "Space"))) ?? "Enter";
+      const kind = action.name === "web_press" && nc.kind === "click" ? "press" : nc.kind;
+      const prompt = kind && kind !== "create" && kind !== "append" && nc.target ? confirmPrompt(kind, nc.target, this.opts.language, key) : nc.prompt;
       this.pending = { type: "confirm", toolCallId, action };
+      this.answeredKind = nc.kind;
+      this.answeredTarget = nc.target;
       this.opts.onStatus?.({ state: "waiting", text: prompt });
       return { kind: "confirm", prompt };
     }
+    this.answeredKind = undefined;
 
     // The desktop checks the exact changed bytes. A generic success, including from
     // older clients, cannot establish whether an append should be repeated.

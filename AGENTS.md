@@ -66,7 +66,7 @@ npm run package      # build + electron-builder → release/ (Windows nsis .exe,
 
 ## Architecture (the parts that span multiple files)
 
-**One turn:** renderer records 250ms webm/opus chunks (`renderer/audio/micCapture.ts`) → IPC → main process forwards over WS as `audio_chunk`/`audio_end` → `server/src/ws/session.ts` `runTurn()` transcribes, pulls relevant `MemoryFact`s (pgvector) into the system prompt, then runs `runToolLoop` (`server/src/toolLoop.ts`, deliberately independent of Session/WS, bounded steps) → client-executed tools go out as `tool_call` and return as `tool_result` → final `assistant_text` is spoken by the renderer (browser SpeechSynthesis; `spd-say` via main process on Linux because Chromium has no Linux TTS backend).
+**One turn:** renderer records 250ms webm/opus chunks (`renderer/audio/micCapture.ts`) → IPC → main process forwards over WS as `audio_chunk`/`audio_end` → `server/src/ws/session.ts` `runTurn()` transcribes, pulls relevant `MemoryFact`s (pgvector) into the system prompt, then runs `runToolLoop` (`server/src/toolLoop.ts`, deliberately independent of Session/WS, bounded steps) → client-executed tools go out as `tool_call` and return as `tool_result` → final `assistant_text` is spoken by the renderer with the downloaded local voice only (Kokoro, `main/voice/`); there is no other voice.
 
 **Security boundary on the client:** the renderer only sees the narrow `window.jarvis` API from `preload/index.ts` (mirrored by `ipc/ipcHandlers.ts` and typed in `renderer/jarvis.d.ts` — adding a capability means touching all three). The access token lives in main-process memory only; the refresh token is persisted via `auth/tokenStore.ts`.
 

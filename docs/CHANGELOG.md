@@ -4,6 +4,21 @@ All notable changes to this project are logged here, most recent first.
 This file is updated every time we add or change something — treat it as the
 source of truth for "what actually exists right now" vs. the Roadmap's "what's next."
 
+## 2026-12-24 — Karvix works in the user's own browser
+
+- **Karvix extension** (`agent/src/extension`) for Chrome, Edge and Brave: "open", "search", "in this tab", "in a new tab" and "read this page" work in the browser the user already uses, with their sign-ins. Settings shows whether it is connected and how to add it. Without it, pages open in the default browser as before, and a task that must read a page asks before using the separate Karvix window.
+- After a page is read, using another site asks first: opening it with data in the address, typing or clicking there, or a link or form that leads to it. This holds for 10 minutes across requests. A yes to a site lasts as long, until a new site is read. A site the user names opens without a question.
+- Buttons such as Submit, Confirm and Remove ask first, and a tooltip cannot hide what a button says. A page in front that the user did not point at is read only after a yes. Karvix closes only tabs it opened, never replaces a tab with unsaved typing, and leaves a tab used with "in this tab" to the user.
+- The user's own words choose between "new tab" and "this tab", in all 8 languages.
+- With the extension connected, Karvix does not type into the browser window from outside: page steps go through the extension.
+- **Voice:** only the downloaded voice speaks; the old computer voice is deleted. A reply waits for an installed voice that is still loading. While the voice downloads, the app says it is getting ready instead of showing an error. German and Thai stay text only.
+- After only opening a page, Karvix no longer reports invented contents; if the user asked for something on it, it reads it.
+- A failed spoken reply no longer cancels a task that is waiting for a yes.
+- The PC agent beta is on unless the user turned it off.
+- Approval questions name the key: `Press Enter in "Shipping address"?`. A leading "um" or "uh" no longer spoils a yes or no.
+- Separate-window route: waits for pages that draw late, lists controls in embedded frames (each click asks), and asks before Enter in a posted form.
+- Deploy the server before the desktop app: an older server does not know the new "site" and "own_window" questions.
+
 ## 2026-12-23 — Optional third shared Groq key
 
 `GROQ_API_KEY_3` is read like `GROQ_API_KEY_2`: a third shared key in the failover pool (`server/src/groqPool.ts`, `server/src/env.ts`). A call that hits a daily rate limit moves on to the next key that is not known to be exhausted, in any order. A user's own (BYOK) key is still never in the pool. The test launcher `agent/eval/e2e-voice-local-groq.sh` passes `KARVIX_TEST_GROQ_API_KEY_3` through. Optional: nothing changes when it is unset.

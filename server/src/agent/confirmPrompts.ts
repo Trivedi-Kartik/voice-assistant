@@ -3,15 +3,19 @@
 // is classified with the same per-language keyword lists (i18n/confirmation.ts).
 // Machine-translated for the 7 non-English languages — same native-review caveat as i18n/messages.ts.
 
-export type ConfirmKind = "delete" | "overwrite" | "click" | "shift_delete" | "setting" | "screen" | "clipboard" | "shortcut" | "restart_browser" | "outbound";
+export type ConfirmKind = "press" | "site" | "own_window" | "front_tab" | "delete" | "overwrite" | "click" | "shift_delete" | "setting" | "screen" | "clipboard" | "shortcut" | "restart_browser" | "outbound";
 
-type Templates = Record<ConfirmKind, (target: string) => string>;
+type Templates = Record<ConfirmKind, (target: string, key: string) => string>;
 
 const T: Record<string, Templates> = {
   en: {
     delete: (t) => `Move ${t} to the Trash? Say yes to confirm.`,
     overwrite: (t) => `Replace everything in ${t}? Say yes to confirm.`,
     click: (t) => `Click "${t}"? That may send, buy or delete something. Say yes to confirm.`,
+    press: (t, k) => `Press ${k} in "${t}"? That may submit a form or send a message. Say yes to confirm.`,
+    site: (t) => `Use ${t} now? I've read another page in this task, and what I read could be sent there. Say yes to confirm.`,
+    own_window: () => `I can't read your browser until you add the Karvix extension in Settings. Use a separate Karvix window this time? You may need to sign in there. Say yes to confirm.`,
+    front_tab: (t) => `Read the page from ${t} that you have open? Its text goes to the AI model. Say yes to confirm.`,
     shift_delete: () => "Permanently delete the selected item? Say yes to confirm.",
     setting: (t) => `${t}? You might lose the connection to me or be locked out. Say yes to confirm.`,
     screen: () => "To do this I need to look at your screen and use the mouse. The screenshots are sent to an AI model to understand them. Say yes to allow that for this task.",
@@ -24,6 +28,10 @@ const T: Record<string, Templates> = {
     delete: (t) => `क्या ${t} को ट्रैश में डाल दूँ? पुष्टि के लिए हाँ कहें।`,
     overwrite: (t) => `क्या ${t} की पूरी सामग्री बदल दूँ? पुष्टि के लिए हाँ कहें।`,
     click: (t) => `क्या "${t}" पर क्लिक करूँ? इससे कुछ भेजा, खरीदा या मिटाया जा सकता है। पुष्टि के लिए हाँ कहें।`,
+    press: (t, k) => `क्या "${t}" में ${k} दबाऊँ? इससे फ़ॉर्म जमा हो सकता है या संदेश भेजा जा सकता है। पुष्टि के लिए हाँ कहें।`,
+    site: (t) => `क्या अब ${t} का इस्तेमाल करूँ? इस काम में मैंने दूसरा पेज पढ़ा है और वह जानकारी वहाँ जा सकती है। पुष्टि के लिए हाँ कहें।`,
+    own_window: () => `जब तक आप सेटिंग्स में Karvix एक्सटेंशन नहीं जोड़ते, मैं आपका ब्राउज़र नहीं पढ़ सकता। क्या इस बार अलग Karvix विंडो इस्तेमाल करूँ? वहाँ साइन इन करना पड़ सकता है। पुष्टि के लिए हाँ कहें।`,
+    front_tab: (t) => `क्या ${t} का वह पेज पढ़ूँ जो आपने खोल रखा है? उसका टेक्स्ट AI मॉडल को जाएगा। पुष्टि के लिए हाँ कहें।`,
     shift_delete: () => "क्या चुनी हुई चीज़ हमेशा के लिए मिटा दूँ? पुष्टि के लिए हाँ कहें।",
     setting: (t) => `${t}? इससे मुझसे कनेक्शन टूट सकता है या स्क्रीन लॉक हो सकती है। पुष्टि के लिए हाँ कहें।`,
     screen: () => "यह करने के लिए मुझे आपकी स्क्रीन देखनी होगी और माउस इस्तेमाल करना होगा। स्क्रीनशॉट समझने के लिए एक AI मॉडल को भेजे जाते हैं। इस कार्य के लिए अनुमति देने को हाँ कहें।",
@@ -36,6 +44,10 @@ const T: Record<string, Templates> = {
     delete: (t) => `¿Muevo ${t} a la papelera? Di sí para confirmar.`,
     overwrite: (t) => `¿Reemplazo todo el contenido de ${t}? Di sí para confirmar.`,
     click: (t) => `¿Hago clic en "${t}"? Puede enviar, comprar o borrar algo. Di sí para confirmar.`,
+    press: (t, k) => `¿Pulso ${k} en "${t}"? Puede enviar un formulario o un mensaje. Di sí para confirmar.`,
+    site: (t) => `¿Uso ${t} ahora? He leído otra página en esta tarea y lo leído podría enviarse allí. Di sí para confirmar.`,
+    own_window: () => `No puedo leer tu navegador hasta que añadas la extensión de Karvix en Ajustes. ¿Uso esta vez una ventana aparte de Karvix? Quizá tengas que iniciar sesión allí. Di sí para confirmar.`,
+    front_tab: (t) => `¿Leo la página de ${t} que tienes abierta? Su texto se envía al modelo de IA. Di sí para confirmar.`,
     shift_delete: () => "¿Borro el elemento seleccionado para siempre? Di sí para confirmar.",
     setting: (t) => `¿${t}? Podrías perder la conexión conmigo o quedar bloqueado. Di sí para confirmar.`,
     screen: () => "Para hacerlo necesito ver tu pantalla y usar el ratón. Las capturas se envían a un modelo de IA para entenderlas. Di sí para permitirlo en esta tarea.",
@@ -48,6 +60,10 @@ const T: Record<string, Templates> = {
     delete: (t) => `Je mets ${t} à la corbeille ? Dites oui pour confirmer.`,
     overwrite: (t) => `Je remplace tout le contenu de ${t} ? Dites oui pour confirmer.`,
     click: (t) => `Je clique sur « ${t} » ? Cela peut envoyer, acheter ou supprimer quelque chose. Dites oui pour confirmer.`,
+    press: (t, k) => `J'appuie sur ${k} dans « ${t} » ? Cela peut envoyer un formulaire ou un message. Dites oui pour confirmer.`,
+    site: (t) => `J'utilise ${t} maintenant ? J'ai lu une autre page pendant cette tâche et son contenu pourrait y être envoyé. Dites oui pour confirmer.`,
+    own_window: () => `Je ne peux pas lire votre navigateur tant que l'extension Karvix n'est pas ajoutée dans les réglages. J'utilise une fenêtre Karvix séparée cette fois ? Vous devrez peut-être vous y connecter. Dites oui pour confirmer.`,
+    front_tab: (t) => `Je lis la page de ${t} que vous avez ouverte ? Son texte est envoyé au modèle d'IA. Dites oui pour confirmer.`,
     shift_delete: () => "Je supprime définitivement l'élément sélectionné ? Dites oui pour confirmer.",
     setting: (t) => `${t} ? Vous pourriez perdre la connexion avec moi ou être verrouillé. Dites oui pour confirmer.`,
     screen: () => "Pour cela, j'ai besoin de voir votre écran et d'utiliser la souris. Les captures sont envoyées à un modèle d'IA pour les comprendre. Dites oui pour l'autoriser pour cette tâche.",
@@ -60,6 +76,10 @@ const T: Record<string, Templates> = {
     delete: (t) => `Soll ich ${t} in den Papierkorb verschieben? Sag ja zum Bestätigen.`,
     overwrite: (t) => `Soll ich den gesamten Inhalt von ${t} ersetzen? Sag ja zum Bestätigen.`,
     click: (t) => `Soll ich auf „${t}“ klicken? Das kann etwas senden, kaufen oder löschen. Sag ja zum Bestätigen.`,
+    press: (t, k) => `Soll ich ${k} in „${t}“ drücken? Das kann ein Formular oder eine Nachricht absenden. Sag ja zum Bestätigen.`,
+    site: (t) => `Soll ich jetzt ${t} benutzen? Ich habe in dieser Aufgabe eine andere Seite gelesen, und das Gelesene könnte dorthin gesendet werden. Sag ja zum Bestätigen.`,
+    own_window: () => `Ich kann deinen Browser erst lesen, wenn du in den Einstellungen die Karvix-Erweiterung hinzufügst. Soll ich diesmal ein eigenes Karvix-Fenster benutzen? Eventuell musst du dich dort anmelden. Sag ja zum Bestätigen.`,
+    front_tab: (t) => `Soll ich die geöffnete Seite von ${t} lesen? Ihr Text geht an das KI-Modell. Sag ja zum Bestätigen.`,
     shift_delete: () => "Soll ich das ausgewählte Element endgültig löschen? Sag ja zum Bestätigen.",
     setting: (t) => `${t}? Die Verbindung zu mir könnte abbrechen oder der Bildschirm gesperrt werden. Sag ja zum Bestätigen.`,
     screen: () => "Dafür muss ich deinen Bildschirm ansehen und die Maus benutzen. Die Screenshots werden zum Verstehen an ein KI-Modell gesendet. Sag ja, um das für diese Aufgabe zu erlauben.",
@@ -72,6 +92,10 @@ const T: Record<string, Templates> = {
     delete: (t) => `Sposto ${t} nel cestino? Di' sì per confermare.`,
     overwrite: (t) => `Sostituisco tutto il contenuto di ${t}? Di' sì per confermare.`,
     click: (t) => `Clicco su "${t}"? Potrebbe inviare, acquistare o eliminare qualcosa. Di' sì per confermare.`,
+    press: (t, k) => `Premo ${k} in "${t}"? Potrebbe inviare un modulo o un messaggio. Di' sì per confermare.`,
+    site: (t) => `Uso ${t} adesso? In questa attività ho letto un'altra pagina e il contenuto potrebbe essere inviato lì. Di' sì per confermare.`,
+    own_window: () => `Non posso leggere il tuo browser finché non aggiungi l'estensione Karvix nelle impostazioni. Uso una finestra Karvix separata questa volta? Potresti dover accedere lì. Di' sì per confermare.`,
+    front_tab: (t) => `Leggo la pagina di ${t} che hai aperta? Il testo viene inviato al modello di IA. Di' sì per confermare.`,
     shift_delete: () => "Elimino definitivamente l'elemento selezionato? Di' sì per confermare.",
     setting: (t) => `${t}? Potresti perdere la connessione con me o restare bloccato. Di' sì per confermare.`,
     screen: () => "Per farlo devo guardare lo schermo e usare il mouse. Gli screenshot vengono inviati a un modello di IA per capirli. Di' sì per consentirlo per questa attività.",
@@ -84,6 +108,10 @@ const T: Record<string, Templates> = {
     delete: (t) => `Movo ${t} para a lixeira? Diga sim para confirmar.`,
     overwrite: (t) => `Substituo todo o conteúdo de ${t}? Diga sim para confirmar.`,
     click: (t) => `Clico em "${t}"? Isso pode enviar, comprar ou apagar algo. Diga sim para confirmar.`,
+    press: (t, k) => `Pressiono ${k} em "${t}"? Isso pode enviar um formulário ou uma mensagem. Diga sim para confirmar.`,
+    site: (t) => `Uso ${t} agora? Li outra página nesta tarefa e o que li pode ser enviado para lá. Diga sim para confirmar.`,
+    own_window: () => `Não consigo ler o seu navegador até você adicionar a extensão Karvix nas configurações. Uso uma janela separada do Karvix desta vez? Talvez precise entrar na sua conta lá. Diga sim para confirmar.`,
+    front_tab: (t) => `Leio a página de ${t} que você tem aberta? O texto é enviado ao modelo de IA. Diga sim para confirmar.`,
     shift_delete: () => "Apago o item selecionado para sempre? Diga sim para confirmar.",
     setting: (t) => `${t}? Você pode perder a conexão comigo ou ficar bloqueado. Diga sim para confirmar.`,
     screen: () => "Para fazer isso preciso ver sua tela e usar o mouse. As capturas são enviadas a um modelo de IA para entendê-las. Diga sim para permitir nesta tarefa.",
@@ -96,6 +124,10 @@ const T: Record<string, Templates> = {
     delete: (t) => `ย้าย ${t} ไปถังขยะไหม? พูดว่าใช่เพื่อยืนยัน`,
     overwrite: (t) => `แทนที่เนื้อหาทั้งหมดใน ${t} ไหม? พูดว่าใช่เพื่อยืนยัน`,
     click: (t) => `คลิก "${t}" ไหม? อาจเป็นการส่ง ซื้อ หรือลบบางอย่าง พูดว่าใช่เพื่อยืนยัน`,
+    press: (t, k) => `กด ${k} ใน "${t}" ไหม? อาจเป็นการส่งแบบฟอร์มหรือข้อความ พูดว่าใช่เพื่อยืนยัน`,
+    site: (t) => `ใช้ ${t} ตอนนี้ไหม? ฉันได้อ่านหน้าอื่นในงานนี้แล้ว และข้อมูลนั้นอาจถูกส่งไปที่นั่น พูดว่าใช่เพื่อยืนยัน`,
+    own_window: () => `ฉันอ่านเบราว์เซอร์ของคุณไม่ได้จนกว่าคุณจะเพิ่มส่วนขยาย Karvix ในการตั้งค่า ใช้หน้าต่าง Karvix แยกต่างหากในครั้งนี้ไหม? คุณอาจต้องลงชื่อเข้าใช้ที่นั่น พูดว่าใช่เพื่อยืนยัน`,
+    front_tab: (t) => `อ่านหน้าของ ${t} ที่คุณเปิดอยู่ไหม? ข้อความจะถูกส่งไปยังโมเดล AI พูดว่าใช่เพื่อยืนยัน`,
     shift_delete: () => "ลบรายการที่เลือกอย่างถาวรไหม? พูดว่าใช่เพื่อยืนยัน",
     setting: (t) => `${t} ไหม? อาจทำให้การเชื่อมต่อกับฉันหลุดหรือหน้าจอถูกล็อก พูดว่าใช่เพื่อยืนยัน`,
     screen: () => "ในการทำเรื่องนี้ ฉันต้องดูหน้าจอและใช้เมาส์ ภาพหน้าจอจะถูกส่งไปให้โมเดล AI เพื่อทำความเข้าใจ พูดว่าใช่เพื่ออนุญาตสำหรับงานนี้",
@@ -106,6 +138,6 @@ const T: Record<string, Templates> = {
   },
 };
 
-export function confirmPrompt(kind: ConfirmKind, target: string, language: string): string {
-  return (T[language] ?? T.en)[kind](target);
+export function confirmPrompt(kind: ConfirmKind, target: string, language: string, key = "Enter"): string {
+  return (T[language] ?? T.en)[kind](target, key);
 }

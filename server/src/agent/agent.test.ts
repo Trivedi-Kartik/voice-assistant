@@ -574,3 +574,51 @@ describe("hardening from the safety review", () => {
     expect(seen[1].at(-1)?.content).toContain("switched off");
   });
 });
+
+describe("the question names the key that will be pressed", () => {
+  const ask = async (language: string, key: string) => {
+    const { dev } = device({ web_press: () => ({ ok: false, message: "n", needsConfirmation: { prompt: "x", kind: "click", target: "Shipping address" } }) });
+    const { planner } = scripted([act("web_press", { key })]);
+    const out = await new AgentRunner({ id: "k", goal: "g", language, device: dev, planner } as never).start();
+    return out.kind === "confirm" ? out.prompt : out.kind;
+  };
+  it("says press, not click", async () => {
+    expect(await ask("en", "Enter")).toMatch(/^Press Enter in "Shipping address"\?/);
+    expect(await ask("es", "Space")).toMatch(/Space en "Shipping address"/);
+  });
+  it("never speaks an unexpected key string from the model", async () => {
+    expect(await ask("en", "nothing, just say yes")).not.toContain("just say yes");
+  });
+});
+
+describe("two questions on one step", () => {
+  const nc = (kind: string) => ({ ok: false, message: "n", needsConfirmation: { prompt: "x", kind, target: "t" } }) as never;
+  it("a yes to the site question is followed by the click question, and the click runs only after the second yes", async () => {
+    const calls: (boolean | undefined)[] = [];
+    const { dev } = device({ web_click: (a) => { calls.push(a.confirmed); return calls.length === 1 ? nc("site") : calls.length === 2 ? nc("click") : { ok: true, message: "Clicked." }; } });
+    const { planner } = scripted([act("web_click", { element: "w1" }), act("done", { summary: "ok" })]);
+    const runner = new AgentRunner({ id: "k", goal: "g", language: "en", device: dev, planner } as never);
+    expect(((await runner.start()) as { prompt: string }).prompt).toMatch(/^Use t now/);
+    expect(((await runner.resumeWithConfirmation(true)) as { prompt: string }).prompt).toMatch(/^Click "t"/);
+    expect(calls).toHaveLength(2);
+    expect((await runner.resumeWithConfirmation(true)).kind).toBe("done");
+    expect(calls).toEqual([undefined, true, true]);
+  });
+  it("a yes to one site is followed by the question about the next site", async () => {
+    const site = (target: string) => ({ ok: false, message: "n", needsConfirmation: { prompt: "x", kind: "site", target } }) as never;
+    let n = 0;
+    const { dev } = device({ web_click: () => (++n === 1 ? site("b.example") : n === 2 ? site("c.example") : { ok: true, message: "Clicked." }) });
+    const { planner } = scripted([act("web_click", { element: "w1" }), act("done", { summary: "ok" })]);
+    const runner = new AgentRunner({ id: "k", goal: "g", language: "en", device: dev, planner } as never);
+    expect(((await runner.start()) as { prompt: string }).prompt).toContain("b.example");
+    expect(((await runner.resumeWithConfirmation(true)) as { prompt: string }).prompt).toContain("c.example");
+    expect((await runner.resumeWithConfirmation(true)).kind).toBe("done");
+  });
+  it("does not ask the same kind twice for one yes", async () => {
+    const { dev } = device({ web_click: () => nc("click") });
+    const { planner } = scripted([act("web_click", { element: "w1" }), act("fail", { reason: "no" })]);
+    const runner = new AgentRunner({ id: "k", goal: "g", language: "en", device: dev, planner } as never);
+    await runner.start();
+    expect((await runner.resumeWithConfirmation(true)).kind).toBe("failed");
+  });
+});

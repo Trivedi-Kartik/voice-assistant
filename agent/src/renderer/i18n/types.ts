@@ -96,6 +96,9 @@ export interface Dictionary {
     pcAgentTitle: string;
     pcAgentHint: string;
     pcAgentOn: string;
+    browserLinked: string;
+    browserNotLinked: string;
+    browserFolder: string;
     plannerTitle: string;
     plannerHint: string;
     plannerProviderLabel: string;

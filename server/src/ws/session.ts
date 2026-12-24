@@ -108,6 +108,9 @@ const TOOL_TIMEOUT_MS = 12_000;
 // up on the client mid-pick. Every other tool keeps the strict default.
 const TOOL_TIMEOUT_OVERRIDES: Partial<Record<string, number>> = {
   add_custom_app: 90_000,
+  // The client may start its browser window first and gives up at 20 s.
+  open_url: 25_000,
+  web_search: 25_000,
 };
 
 // Only a complete affirmative reply can authorize the pending action.
@@ -923,10 +926,10 @@ export class Session {
     const appendOnly = this.clientFeatures.includes("write_preview")
       && (isStandaloneDesktopAppend(transcript ?? "", this.language) || isDesktopAppendWithReminder(transcript ?? "", this.language));
     const withReminder = this.language === "en" && isDesktopAppendWithReminder(transcript ?? "", this.language) && !this.reminderVerifiedThisTurn;
-    return this.runAgent(parsed.data.goal, selected.planner, { appendOnly, withReminder });
+    return this.runAgent(parsed.data.goal, selected.planner, { appendOnly, withReminder, said: transcript });
   }
 
-  private async runAgent(goal: string, planner: Planner, options: { appendOnly?: boolean; standaloneAppend?: boolean; withReminder?: boolean }): Promise<ToolResult> {
+  private async runAgent(goal: string, planner: Planner, options: { appendOnly?: boolean; standaloneAppend?: boolean; withReminder?: boolean; said?: string }): Promise<ToolResult> {
     const taskId = uuid();
     const device = new WsAgentDevice(taskId, (m) => this.send(m));
     const runner = new AgentRunner({

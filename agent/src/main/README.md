@@ -12,7 +12,7 @@
 | `consent.ts` | First-run consent record (`electron-store`, file `consent`); separate from the OS mic prompt. |
 | `deviceCapabilities.ts` | `DEVICE_CAPABILITIES`: tool names this device can execute, sent to the server at signup/login. `control_media` is added only on `win32`. |
 
-Subfolders: [agent](agent/README.md) (PC agent), [auth](auth/README.md), [automation](automation/README.md), [customApps](customApps/README.md), [hotkey](hotkey/README.md), [ipc](ipc/README.md), [reminders](reminders/README.md), [tools](tools/README.md), [tray](tray/README.md), [tts](tts/README.md), [updater](updater/README.md), [voice](voice/README.md), [wakeword](wakeword/README.md), [ws](ws/README.md).
+Subfolders: [agent](agent/README.md) (PC agent), [auth](auth/README.md), [automation](automation/README.md), [customApps](customApps/README.md), [hotkey](hotkey/README.md), [ipc](ipc/README.md), [reminders](reminders/README.md), [tools](tools/README.md), [tray](tray/README.md), [updater](updater/README.md), [voice](voice/README.md), [wakeword](wakeword/README.md), [ws](ws/README.md).
 
 ## How it fits
 

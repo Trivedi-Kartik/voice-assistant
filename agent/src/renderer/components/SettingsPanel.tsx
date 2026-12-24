@@ -37,6 +37,14 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
   const [plannerStatus, setPlannerStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   // The beta and screenshot permission are independent.
   const [pcAgentOn, setPcAgentOn] = useState(false);
+  const [browserLinked, setBrowserLinked] = useState(false);
+  useEffect(() => {
+    // The extension connects by itself after it is added, so keep looking while Settings is open.
+    const check = () => window.jarvis.browserLink.connected().then(setBrowserLinked).catch(() => setBrowserLinked(false));
+    void check();
+    const timer = setInterval(check, 2000);
+    return () => clearInterval(timer);
+  }, []);
   const [screenOn, setScreenOn] = useState<boolean | null>(null);
   const [screenStatus, setScreenStatus] = useState<"busy" | "ready" | "error">("busy");
 
@@ -294,6 +302,12 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
           />
           {t.settings.pcAgentOn}
         </label>
+        <p className="hint" role="status">{browserLinked ? t.settings.browserLinked : t.settings.browserNotLinked}</p>
+        {!browserLinked && (
+          <button type="button" className="link-button" onClick={() => void window.jarvis.browserLink.showFolder()}>
+            {t.settings.browserFolder}
+          </button>
+        )}
       </section>
 
       {providers.length > 0 && (

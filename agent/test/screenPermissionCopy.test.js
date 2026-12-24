@@ -28,6 +28,7 @@ test("consent and Settings describe screen permission for each new task in every
 
         window.jarvis = {
           customApps: { list: async () => [] },
+          browserLink: { connected: async () => false, showFolder: async () => {} },
           pcAgent: { get: async () => false },
           screenPermission: { get: async () => false },
           chromeControl: { get: async () => false },

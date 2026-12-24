@@ -39,7 +39,7 @@ ai-bot/
         auth/               token manager, token store, device id                            -> agent/src/main/auth/README.md
         automation/         legacy automation client                                         -> agent/src/main/automation/README.md
         tools/              one file per client tool + computerUse/                          -> agent/src/main/tools/README.md
-        ws/ ipc/ tts/ voice/ updater/ tray/ hotkey/ wakeword/ reminders/ customApps/         -> agent/src/main/<name>/README.md
+        ws/ ipc/ voice/ updater/ tray/ hotkey/ wakeword/ reminders/ customApps/         -> agent/src/main/<name>/README.md
       preload/              the only bridge (window.jarvis)                                  -> agent/src/preload/README.md
       renderer/             React UI: audio, components, i18n, state                         -> agent/src/renderer/README.md
       shared/               hand-mirrored contracts (protocol, tool names, speech chunker)   -> agent/src/shared/README.md
@@ -58,7 +58,7 @@ Visual versions of the system design, the data model (ER), the main flows, the d
 | [pc-task-agent](flows/pc-task-agent.md) | `pc_task` planner/safety/device loop |
 | [computer-use-automation](flows/computer-use-automation.md) | Legacy `computer_use_task` |
 | [memory](flows/memory.md) | Facts, embeddings, history, transcript storage |
-| [tts](flows/tts.md) | Three voice tiers |
+| [tts](flows/tts.md) | Reply playback with the downloaded voice only |
 | [rate-limits-and-byok](flows/rate-limits-and-byok.md) | Caps, encrypted user keys, Groq quotas |
 | [desktop-startup-and-ipc](flows/desktop-startup-and-ipc.md) | Boot order, CSP, preload/IPC, packaging |
 | [i18n](flows/i18n.md) | 8 languages, what each layer needs |

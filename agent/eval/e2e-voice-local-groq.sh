@@ -6,7 +6,7 @@ set -euo pipefail
 : "${KOKORO_DIR:?Set KOKORO_DIR to the installed Kokoro model directory}"
 : "${KARVIX_TEST_GROQ_API_KEY:?Set an isolated test Groq key in the process environment}"
 which_test=${1:-matrix}
-case "$which_test" in matrix|basic|personas) ;; *) echo "Expected matrix, basic or personas" >&2; exit 2 ;; esac
+case "$which_test" in matrix|basic|personas|routinesui|routinespersona|browsing) ;; *) echo "Expected matrix, basic, personas, routinesui routinespersona or browsing" >&2; exit 2 ;; esac
 agent=$(cd -- "$(dirname -- "$0")/.." && pwd)
 server="$agent/../server"
 artifacts=$(mktemp -d /tmp/karvix-voice-groq.XXXXXX)
@@ -37,8 +37,16 @@ echo "Run artifacts: $artifacts"
 cd "$agent" && npm run build:main >/dev/null
 script="e2e-voice-$which_test.js"
 [[ "$which_test" != basic ]] || script=e2e-voice.js
+[[ "$which_test" != routinesui ]] || script=ui-routines-live.js
+[[ "$which_test" != routinespersona ]] || script=ui-routines-personas.js
+[[ "$which_test" != browsing ]] || script=ui-browsing-personas.js
 set +e
+if [[ "$which_test" == routinesui || "$which_test" == routinespersona || "$which_test" == browsing ]]; then
+  # The REAL app window, driven by Playwright (it starts Electron itself), against the same disposable real-Groq server.
+  E2E_DISPOSABLE=1 E2E_OUT="$artifacts" E2E_SERVER=http://127.0.0.1:18090 timeout 2700s node "eval/$script" 2>&1 | tee "$artifacts/voice.log"
+else
 E2E_DISPOSABLE=1 E2E_OUT="$artifacts" E2E_SERVER=http://127.0.0.1:18090 E2E_MODE=${E2E_MODE:-beta} timeout 240s node_modules/electron/dist/electron --no-sandbox "eval/$script" 2>&1 | tee "$artifacts/voice.log"
+fi
 statuses=("${PIPESTATUS[@]}")
 result=${statuses[0]}
 if (( result == 0 )); then result=${statuses[1]}; fi

@@ -8,7 +8,9 @@ export interface PageElement {
   name: string;
   type?: string;
   value?: string;
-  href?: string;
+  href?: string; // shortened, for the listing
+  link?: string; // the full address, never printed
+  goes?: string; // where using the control leads: a link's address or a form's
   flags: string[];
   secret: boolean;
   risky: boolean;
@@ -59,8 +61,9 @@ export function collectPage(opts: { max: number; secret: string; risky: string }
   };
 
   const roleOf = (el: HTMLElement): string => {
-    const explicit = el.getAttribute("role");
-    if (explicit) return explicit;
+    // Printed into the planner's listing, so only known words: a page controls this attribute.
+    const explicit = el.getAttribute("role") ?? "";
+    if (/^(button|link|checkbox|radio|tab|menuitem|option|switch|textbox|searchbox|combobox)$/.test(explicit)) return explicit;
     const tag = el.tagName.toLowerCase();
     if (tag === "a") return "link";
     if (tag === "button" || tag === "summary") return "button";
@@ -73,13 +76,20 @@ export function collectPage(opts: { max: number; secret: string; risky: string }
       if (t === "submit" || t === "button" || t === "image" || t === "reset") return "button";
       return "textbox";
     }
-    return "button";
+    return el.isContentEditable ? "textbox" : "button";
   };
 
   const all = Array.from(document.querySelectorAll<HTMLElement>(SELECTOR));
   const elements: PageElement[] = [];
   const listed = new Set<Element>();
   let more = false;
+  // Ids must be unique: a page can write or clone the attribute, which would point a click at a different element.
+  const taken = new Set<string>();
+  for (const el of Array.prototype.slice.call(document.querySelectorAll("[data-kvx]")) as Element[]) {
+    const v = el.getAttribute("data-kvx") ?? "";
+    if (/^\d{1,9}$/.test(v) && !taken.has(v)) taken.add(v);
+    else el.removeAttribute("data-kvx");
+  }
   for (const el of all) {
     if (!visible(el)) continue;
     if (elements.length >= maxElements) {
@@ -90,7 +100,10 @@ export function collectPage(opts: { max: number; secret: string; risky: string }
     // common) is ONE thing to the user — list only the outer one so the model never sees an ambiguous pair.
     const outer = el.parentElement?.closest(SELECTOR) as HTMLElement | null;
     if (outer && listed.has(outer) && labelOf(outer) === labelOf(el)) continue;
-    if (!el.hasAttribute("data-kvx")) el.setAttribute("data-kvx", String(w.__kvx.next++));
+    if (!el.hasAttribute("data-kvx")) {
+      while (taken.has(String(w.__kvx.next))) w.__kvx.next++;
+      el.setAttribute("data-kvx", String(w.__kvx.next++));
+    }
     listed.add(el);
     const input = el as HTMLInputElement;
     const type = el.tagName.toLowerCase() === "input" ? (input.type || "text").toLowerCase() : undefined;
@@ -111,13 +124,29 @@ export function collectPage(opts: { max: number; secret: string; risky: string }
     }
     const a = el as HTMLAnchorElement;
     let href: string | undefined;
+    let link: string | undefined;
     if (el.tagName.toLowerCase() === "a" && a.href) {
       try {
         const u = new URL(a.href);
+        if (a.href.length <= 2000) link = u.toString();
         href = u.origin === location.origin ? u.pathname + u.search : u.host + u.pathname;
         href = href.slice(0, 80);
       } catch {
         /* ignore */
+      }
+    }
+    // Where using this control leads. An address too long to report is cut to its site, never left out.
+    let goes: string | undefined;
+    // A submit button wins over a link around it, as in the browser.
+    const anchor = el.closest("a,area");
+    const sender = [el.closest("button,input"), el.closest("label")?.control].find((e) => !!e && /^(submit|image)$/.test((e as HTMLButtonElement).type ?? "") && (e as HTMLButtonElement).form instanceof HTMLFormElement) as HTMLButtonElement | undefined;
+    const target = sender ? sender.getAttribute("formaction") ?? sender.form!.getAttribute("action") ?? "" : anchor ? anchor.getAttribute("href") ?? anchor.getAttribute("xlink:href") : null;
+    if (target !== null) {
+      try {
+        const u = new URL(target, document.baseURI);
+        if (/^https?:$/.test(u.protocol)) goes = u.href.length <= 2000 ? u.href : `${u.origin}/`;
+      } catch {
+        /* leads nowhere */
       }
     }
     // Structural signal that doesn't depend on a (page-controlled) label: a submit control inside a form that asks for payment
@@ -125,9 +154,9 @@ export function collectPage(opts: { max: number; secret: string; risky: string }
     const form = el.closest("form");
     const isSubmit = (type === "submit" || (el.tagName.toLowerCase() === "button" && (el as HTMLButtonElement).type !== "button")) && !!form;
     const formAsksSecrets = !!form && Array.from(form.querySelectorAll<HTMLInputElement>("input")).some((i) => i.type === "password" || /cc-|card|cvv|cvc|iban/i.test(`${i.autocomplete} ${i.name}`));
-    elements.push({ id: `w${el.getAttribute("data-kvx")}`, role, name, type, value, href, flags, secret, risky: role !== "textbox" && (riskyRe.test(name) || (isSubmit && formAsksSecrets)) });
+    elements.push({ id: `w${el.getAttribute("data-kvx")}`, role, name, type, value, href, link, goes, flags, secret, risky: role !== "textbox" && (riskyRe.test(name) || (isSubmit && formAsksSecrets)) });
   }
 
   const textRaw = (document.body?.innerText ?? "").replace(/\n{3,}/g, "\n\n").trim();
-  return { url: location.href, title: document.title, text: textRaw.slice(0, 1500), elements, more };
+  return { url: location.href.slice(0, 2000), title: clean(document.title, 200), text: textRaw.slice(0, 1500), elements, more };
 }

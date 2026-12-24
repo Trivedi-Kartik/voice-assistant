@@ -18,7 +18,7 @@ export interface AgentActionResult {
   data?: unknown;
   // Fresh state of the screen after the action (windows / UI elements) — shown to the planner.
   observation?: { platform?: string; activeWindow?: { title: string; app?: string }; windows?: { title: string; app?: string }[]; elements?: string; notes?: string[] };
-  needsConfirmation?: { prompt: string; kind?: "delete" | "overwrite" | "click" | "screen" | "clipboard" | "shortcut" | "restart_browser" | "create" | "append"; target?: string; preview?: { bytes: number; excerpt: string; existingBytes?: number } };
+  needsConfirmation?: { prompt: string; kind?: "delete" | "overwrite" | "click" | "screen" | "clipboard" | "shortcut" | "restart_browser" | "site" | "own_window" | "front_tab" | "create" | "append"; target?: string; preview?: { bytes: number; excerpt: string; existingBytes?: number } };
 }
 
 const MAX_READ_BYTES = 200 * 1024;

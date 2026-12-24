@@ -23,7 +23,7 @@ const actionResultSchema = z.object({
   ok: z.boolean(),
   message: z.string().max(20_000),
   data: z.unknown().optional(),
-  needsConfirmation: z.object({ prompt: z.string().max(500), kind: z.enum(["delete", "overwrite", "click", "screen", "clipboard", "shortcut", "restart_browser", "create", "append"]).optional(), target: z.string().max(500).optional(),
+  needsConfirmation: z.object({ prompt: z.string().max(500), kind: z.enum(["delete", "overwrite", "click", "screen", "clipboard", "shortcut", "restart_browser", "site", "own_window", "front_tab", "create", "append"]).optional(), target: z.string().max(500).optional(),
     preview: z.object({ bytes: z.number().int().nonnegative(), excerpt: z.string().max(2000), existingBytes: z.number().int().nonnegative().optional() }).optional() }).optional(),
   observation: observationSchema.optional(),
 });

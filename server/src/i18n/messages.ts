@@ -8,6 +8,8 @@ import type { LanguageCode } from "./languages.js";
 // not a substitute for a native speaker's review before this ships to real
 // users (see docs/ARCHITECTURE.md "Multi-language support").
 export interface Messages {
+  openedInBrowser: string; // said instead of the model's reply: it cannot see a page it only opened
+  openedCanRead: string; // same, when it opened in the window Karvix can read
   turnInProgress: string;
   dailyLimitReached: string;
   rateLimitedWithWait: (wait: string) => string;
@@ -38,6 +40,8 @@ export interface Messages {
 }
 
 const en: Messages = {
+  openedInBrowser: "I opened that in your browser. I can't read the page from here.",
+  openedCanRead: "It's open. Ask me if you want me to read it.",
   turnInProgress: "Still working on your last request — one moment.",
   dailyLimitReached:
     "You've hit today's free limit. Add your own Groq API key in Settings for unlimited use, or try again after midnight UTC.",
@@ -69,6 +73,8 @@ const en: Messages = {
 };
 
 const hi: Messages = {
+  openedInBrowser: "मैंने इसे आपके ब्राउज़र में खोल दिया है। मैं यहाँ से वह पेज नहीं पढ़ सकता।",
+  openedCanRead: "यह खुल गया है। अगर चाहें तो मुझसे इसे पढ़ने को कहें।",
   turnInProgress: "मैं अभी भी आपके पिछले अनुरोध पर काम कर रहा हूँ — एक पल रुकिए।",
   dailyLimitReached:
     "आपने आज की मुफ़्त सीमा पूरी कर ली है। असीमित उपयोग के लिए सेटिंग्स में अपनी खुद की Groq API key जोड़ें, या आधी रात (UTC) के बाद फिर से कोशिश करें।",
@@ -100,6 +106,8 @@ const hi: Messages = {
 };
 
 const es: Messages = {
+  openedInBrowser: "Lo abrí en tu navegador. Desde aquí no puedo leer la página.",
+  openedCanRead: "Ya está abierto. Si quieres que lo lea, pídemelo.",
   turnInProgress: "Todavía estoy trabajando en tu última solicitud — un momento.",
   dailyLimitReached:
     "Has alcanzado el límite gratuito de hoy. Añade tu propia clave de API de Groq en Configuración para uso ilimitado, o inténtalo de nuevo después de medianoche UTC.",
@@ -131,6 +139,8 @@ const es: Messages = {
 };
 
 const fr: Messages = {
+  openedInBrowser: "Je l'ai ouvert dans votre navigateur. Je ne peux pas lire la page d'ici.",
+  openedCanRead: "C'est ouvert. Demandez-moi si vous voulez que je la lise.",
   turnInProgress: "Je travaille encore sur votre dernière demande — un instant.",
   dailyLimitReached:
     "Vous avez atteint la limite gratuite d'aujourd'hui. Ajoutez votre propre clé API Groq dans les paramètres pour un usage illimité, ou réessayez après minuit UTC.",
@@ -162,6 +172,8 @@ const fr: Messages = {
 };
 
 const de: Messages = {
+  openedInBrowser: "Ich habe es in deinem Browser geöffnet. Von hier aus kann ich die Seite nicht lesen.",
+  openedCanRead: "Die Seite ist offen. Sag Bescheid, wenn ich sie lesen soll.",
   turnInProgress: "Ich arbeite noch an deiner letzten Anfrage — einen Moment.",
   dailyLimitReached:
     "Du hast das heutige kostenlose Limit erreicht. Füge in den Einstellungen deinen eigenen Groq-API-Schlüssel hinzu, oder versuche es nach Mitternacht UTC erneut.",
@@ -193,6 +205,8 @@ const de: Messages = {
 };
 
 const it: Messages = {
+  openedInBrowser: "L'ho aperto nel tuo browser. Da qui non posso leggere la pagina.",
+  openedCanRead: "È aperto. Chiedimelo se vuoi che lo legga.",
   turnInProgress: "Sto ancora lavorando alla tua ultima richiesta — un momento.",
   dailyLimitReached:
     "Hai raggiunto il limite gratuito di oggi. Aggiungi la tua chiave API Groq nelle Impostazioni per un uso illimitato, oppure riprova dopo mezzanotte UTC.",
@@ -224,6 +238,8 @@ const it: Messages = {
 };
 
 const pt: Messages = {
+  openedInBrowser: "Abri no seu navegador. Daqui não consigo ler a página.",
+  openedCanRead: "Está aberto. Peça se quiser que eu leia.",
   turnInProgress: "Ainda estou trabalhando no seu último pedido — um momento.",
   dailyLimitReached:
     "Você atingiu o limite gratuito de hoje. Adicione sua própria chave de API do Groq nas Configurações para uso ilimitado, ou tente novamente após a meia-noite UTC.",
@@ -255,6 +271,8 @@ const pt: Messages = {
 };
 
 const th: Messages = {
+  openedInBrowser: "ฉันเปิดในเบราว์เซอร์ของคุณแล้ว แต่ฉันอ่านหน้านั้นจากตรงนี้ไม่ได้",
+  openedCanRead: "เปิดแล้ว บอกฉันได้ถ้าอยากให้อ่านให้ฟัง",
   turnInProgress: "ฉันยังทำงานกับคำขอล่าสุดของคุณอยู่ — รอสักครู่นะ",
   dailyLimitReached:
     "คุณใช้โควตาฟรีของวันนี้หมดแล้ว เพิ่ม Groq API key ของคุณเองในหน้าตั้งค่าเพื่อใช้งานได้ไม่จำกัด หรือลองใหม่หลังเที่ยงคืน UTC",

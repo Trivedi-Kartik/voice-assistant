@@ -30,11 +30,11 @@ Channels registered (invoke = request/response, send = fire-and-forget):
 | conversation | `conversation:setActive`, `conversation:cancelAutomation`, `conversation:cancelTask` (send) |
 | shell | `shell:openMicSettings`, `shell:openPrivacyPolicy` (send) |
 | custom apps | `customApps:list`, `customApps:remove` (invoke) |
-| speech | `tts:speak` (invoke), `tts:stop` (send), `voice:synthesize` (invoke; returns base64 WAV or null) |
+| speech | `voice:synthesize` (invoke; returns base64 WAV or null) |
 
 ## How it fits
 
-- Called once from `../index.ts`. Delegates to `../auth`, `../ws`, `../consent.ts`, `../customApps`, `../tts`, `../voice`, `../automation`, `../agent`.
+- Called once from `../index.ts`. Delegates to `../auth`, `../ws`, `../consent.ts`, `../customApps`, `../voice`, `../automation`, `../agent`.
 - Events main -> renderer (`auth:sessionChanged`, `connection:status`, `conversation:*`, `hotkey:pressed`) are sent with `webContents.send` from `../index.ts` and `../agent/agentHost.ts`, not here.
 - Flow doc: [desktop-startup-and-ipc](../../../../docs/flows/desktop-startup-and-ipc.md).
 

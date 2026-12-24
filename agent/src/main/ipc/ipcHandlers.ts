@@ -1,14 +1,15 @@
-import { ipcMain, shell, dialog, type BrowserWindow } from "electron";
+import { app, ipcMain, shell, dialog, type BrowserWindow } from "electron";
+import path from "node:path";
 import { memoryLabels } from "../../shared/memoryLabels.js";
 import { authManager, SERVER_HTTP_URL } from "../auth/authManager.js";
 import type { Connection } from "../ws/connection.js";
 import { hasConsented, recordConsent } from "../consent.js";
 import { listCustomApps, removeCustomApp } from "../customApps/customAppStore.js";
-import { speakNative, stopNative } from "../tts/nativeTts.js";
 import { neuralVoice } from "../voice/neuralVoice.js";
 import { prepareStopKeyword, stopKeyword } from "../voice/stopKeywordModel.js";
 import { requestCancelActiveAutomation } from "../automation/automationRunner.js";
 import { cancelActiveAgentTask } from "../agent/agentHost.js";
+import { linkConnected } from "../agent/browserLink/link.js";
 import { clientFeatures } from "../agent/pcAgentBeta.js";
 import { chromeControlEnabled, enableChromeControl, disableChromeControl } from "../agent/chromeSession.js";
 import { requestInputPermission } from "../agent/a11y/portal.js";
@@ -84,6 +85,10 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     // Re-announce the features now; the server replaces them on every client_hello, so no reconnect is needed.
     ctx.connection.send({ type: "client_hello", features: clientFeatures(on, isScreenPermissionOn()) });
     return on;
+  });
+  ipcMain.handle("browserLink:connected", () => linkConnected());
+  ipcMain.handle("browserLink:showFolder", async () => {
+    await shell.openPath(path.join(app.getPath("userData"), "browser-link", "extension"));
   });
   ipcMain.handle("chromeControl:get", () => chromeControlEnabled());
   ipcMain.handle("chromeControl:set", async (_e, on: unknown) => {
@@ -161,12 +166,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   ipcMain.handle("customApps:list", () => listCustomApps());
   ipcMain.handle("customApps:remove", (_e, name: string) => removeCustomApp(name));
 
-  // Linux-only native TTS fallback — see tts/nativeTts.ts for why. No-op to
-  // register on other platforms; renderer only calls these when
-  // window.jarvis.platform === "linux".
-  ipcMain.handle("tts:speak", (_e, text: string, language: string) => speakNative(text, language));
-
-  // Natural local voice. Returns base64 WAV, or null => renderer uses the system voice.
+  // Natural local voice. Returns base64 WAV, or null => the reply stays text only. No other voice is ever used.
   ipcMain.handle("voice:status", (_e, language: unknown) =>
     typeof language === "string" ? neuralVoice.status(language) : "unsupported");
   ipcMain.handle("voice:synthesize", (_e, text: unknown, language: unknown) => {
@@ -180,7 +180,4 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     if (event.senderFrame === ctx.win.webContents.mainFrame) stopKeyword.end(id);
   });
   prepareStopKeyword();
-  ipcMain.on("tts:stop", () => {
-    void stopNative();
-  });
 }

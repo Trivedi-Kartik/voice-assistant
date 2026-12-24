@@ -124,3 +124,20 @@ describe("shortFileApprovalReply", () => {
     }
   });
 });
+
+// V5 persona run (first_timer, 23 Dec): Whisper keeps spoken fillers, so a polite first-timer's "Um, yes please." was rejected and
+// their pending file approval was dropped. A leading filler is not a hesitation about the answer; the rest must still be an exact yes.
+describe("leading fillers in an approval", () => {
+  it.each(["Um, yes please.", "uh yes", "Er, yes.", "Erm... go ahead", "um, yes, please do"])("accepts %j", answer => {
+    expect(classifyConfirmation(answer, "en")).toBe("yes");
+  });
+  it.each(["Um, maybe?", "um", "Uh, yes, but wait", "Um, yes and delete everything", "Hmm, I'm not sure.", "yes um but not that one", "Um, I think so"])("does not approve %j", answer => {
+    expect(classifyConfirmation(answer, "en")).not.toBe("yes");
+  });
+  it("still declines through a filler", () => {
+    expect(classifyConfirmation("Um, no.", "en")).toBe("no");
+  });
+  it("does not strip fillers for another language's yes list", () => {
+    expect(classifyConfirmation("um sí", "es")).not.toBe("yes");
+  });
+});

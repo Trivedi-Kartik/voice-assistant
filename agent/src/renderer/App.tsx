@@ -3,6 +3,7 @@ import { useAppStore } from "./state/store";
 import { MicCapture, isMicPermissionGranted } from "./audio/micCapture";
 import { createTtsEngine } from "./audio/ttsPlayback";
 import { voiceUnavailable } from "./i18n/voiceCopy";
+import { voiceLabels } from "./i18n/voiceLabels";
 import { SilenceDetector } from "./audio/silenceDetector";
 import { SpokenStop } from "./audio/spokenStop";
 import { ConsentScreen } from "./components/ConsentScreen";
@@ -72,7 +73,7 @@ export function App() {
   // value in a handler, to avoid stale-closure/re-render races.
   const sessionActive = useRef(false);
   // Incremented every time a session starts. A TTS promise from an earlier session can resolve late
-  // (e.g. Linux: after spd-say exits) once a NEW session is already active — without this it would
+  // (e.g. after the last sentence ends) once a NEW session is already active — without this it would
   // start a second recorder/stream on top of the new one.
   const sessionGeneration = useRef(0);
   const sessionInactivityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -83,6 +84,7 @@ export function App() {
   // automation. Mirrored into a ref on every change instead.
   const automationActiveRef = useRef(false);
 
+  const KEPT_TASK_MS = 60_000; // as long as the server keeps an approval open
   function armSessionInactivityTimer() {
     if (sessionInactivityTimer.current !== null) clearTimeout(sessionInactivityTimer.current);
     sessionInactivityTimer.current = setTimeout(endSession, SESSION_INACTIVITY_TIMEOUT_MS);
@@ -122,7 +124,7 @@ export function App() {
 
   // End the session without submitting a partial utterance. Also send task_cancel
   // to drop audio already buffered by the server and cancel any in-flight work.
-  function endSession() {
+  function endSession(options?: { keepTask?: boolean }) {
     if (sessionInactivityTimer.current !== null) {
       clearTimeout(sessionInactivityTimer.current);
       sessionInactivityTimer.current = null;
@@ -133,7 +135,10 @@ export function App() {
     micCapture.current.discard();
     ttsEngine.current.stop();
     if (automationActiveRef.current) window.jarvis.conversation.cancelAutomation();
-    window.jarvis.conversation.cancelTask();
+    // keepTask: only the voice failed. The question is on screen and the task still waits for the user's yes.
+    if (!options?.keepTask) window.jarvis.conversation.cancelTask();
+    // Not for ever: an old question must not take a later, unrelated request as its answer.
+    else sessionInactivityTimer.current = setTimeout(endSession, KEPT_TASK_MS);
     setMicState("idle");
     setCurrentStepLabel(undefined);
     window.jarvis.conversation.setActive(false);
@@ -248,8 +253,10 @@ export function App() {
         window.jarvis.conversation.setActive(false);
       }).catch(() => {
         if (sessionActive.current && generation === sessionGeneration.current && reply === replyGeneration.current) {
-          setError({ code: "voice_unavailable", message: voiceUnavailable(language) });
-          endSession();
+          // Still downloading is not a fault, so say that instead.
+          void window.jarvis.voice.status(language).catch(() => "unavailable" as const).then((status) =>
+            setError({ code: "voice_unavailable", message: status === "preparing" || status === "unsupported" ? voiceLabels(language).status[status] : voiceUnavailable(language) }));
+          endSession({ keepTask: true });
         }
       });
     });

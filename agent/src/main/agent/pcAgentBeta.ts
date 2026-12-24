@@ -1,6 +1,6 @@
-// Karvix 2 PC agent beta switch (docs/plans/2026-12-12-restore-computer-use-default.md). Off by default: the working
-// screen path (computer_use_task) requires a separate screen grant. When on, this build announces "pc_agent" and the server
-// also offers pc_task. Pure on purpose (no Electron import) so it can be tested under plain node.
+// Karvix 2 PC agent beta switch (docs/plans/2026-12-12-restore-computer-use-default.md). On by default since 2026-12-24:
+// most users never open Settings. computer_use_task stays available beside it, behind its own screen grant. When on, this
+// build announces "pc_agent" and the server also offers pc_task. Pure on purpose (no Electron import) for plain node tests.
 export const PC_AGENT_FEATURE = "pc_agent";
 // Device opt-in, independent of the PC agent beta.
 export const SCREEN_OK_FEATURE = "screen_ok";
@@ -8,9 +8,9 @@ export const SCREEN_OK_FEATURE = "screen_ok";
 // so the device keeps today's behaviour with it.
 export const WRITE_PREVIEW_FEATURE = "write_preview";
 
-// Only an explicit true turns the beta on. A missing or corrupt stored value means off.
+// Never chosen means on. Once chosen, only an explicit true is on; anything corrupt is off.
 export function normalizeBeta(value: unknown): boolean {
-  return value === true;
+  return value === undefined || value === true;
 }
 
 // Real bug caught by the device tests. Missing and corrupt settings granted access.

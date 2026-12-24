@@ -17,7 +17,7 @@ Normal utterance completion flushes audio before sending the end marker. Explici
 
 ## How it fits
 
-- Used by `../App.tsx`. Audio out to main: `jarvis.audio.*`; speech in: `jarvis.voice.synthesize`, `jarvis.tts.*`, and `onAssistantAudio` chunks. Main side: `../../main/voice/`, `../../main/tts/`, `../../main/ipc/ipcHandlers.ts`. Splitting: `../../shared/speechChunks.ts`.
+- Used by `../App.tsx`. Audio out to main: `jarvis.audio.*`; speech in: `jarvis.voice.synthesize` and `onAssistantAudio` chunks. Main side: `../../main/voice/`, `../../main/ipc/ipcHandlers.ts`. Splitting: `../../shared/speechChunks.ts`.
 - Flow docs: [voice-turn](../../../../docs/flows/voice-turn.md), [tts](../../../../docs/flows/tts.md).
 
 ## Invariants & gotchas

@@ -47,6 +47,23 @@ const RISKY_WEB_LABEL = new RegExp(
   "i"
 );
 
+// In the user's own, signed-in browser a button with one of these words changes something for real. Links are left out: they
+// normally only go somewhere.
+const STATE_CHANGE_LABEL = new RegExp(
+  "\\b(submit|confirm|remove|approve|authori[sz]e|allow|grant|accept|merge|invite|comment|create|apply|save( changes)?|move to (trash|bin)|empty (trash|bin)|cancel (my |the )?(subscription|order|booking|plan)|book( now)?|reserve|yes)\\b" +
+    "|confirmar|guardar|quitar|reservar|valider|confirmer|soumettre|enregistrer|retirer|réserver|bestätig|absenden|speichern|entfernen|buchen|conferma|invia|salva|rimuovi|prenota|salvar|remover|पुष्टि|सबमिट|सहेज|हटाएँ|ยืนยัน|บันทึก|จอง",
+  "i"
+);
+const HARMLESS_SUBMIT = /^(add (this )?to (cart|basket|bag)|search|go)$/i;
+
+export function buttonNeedsYes(b: { role: string; name: string; type: string; posted: boolean }): boolean {
+  const name = b.name.trim();
+  if (isRiskyWebLabel(name)) return true;
+  if (HARMLESS_SUBMIT.test(name)) return false;
+  if (b.posted && /^(submit|image)$/.test(b.type)) return true;
+  return b.role !== "link" && b.role !== "textbox" && (!name || STATE_CHANGE_LABEL.test(name));
+}
+
 export function isRiskyWebLabel(label: string): boolean {
   return RISKY_WEB_LABEL.test(label);
 }
@@ -71,6 +88,8 @@ export function checkWebUrl(raw: string): { ok: true; url: string } | { ok: fals
     return { ok: false, message: `"${raw}" isn't a web address.` };
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return { ok: false, message: `I only open http(s) pages, not ${u.protocol}.` };
+  // A name or password inside an address can hide data, and people never say one.
+  if (u.username || u.password) return { ok: false, message: "I don't open addresses with a name or password in them." };
   return { ok: true, url: u.toString() };
 }
 
@@ -104,5 +123,5 @@ export function isRiskyShortcut(keys: string[]): boolean {
 export function enterNeedsConfirmation(focused?: { role?: string; type?: string; name?: string }): boolean {
   if (!focused) return true; // can't tell what has focus -> don't risk a send
   if ((focused.type ?? "").toLowerCase() === "search") return false;
-  return !/\b(search|find|query|filter|go to|address|url)\b/i.test(focused.name ?? "");
+  return !/\b(search|find|query|filter)\b|^(address bar|url)$/i.test(focused.name ?? ""); // "Shipping address" is not an address bar
 }

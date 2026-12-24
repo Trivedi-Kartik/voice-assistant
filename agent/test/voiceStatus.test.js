@@ -4,7 +4,7 @@ const {EventEmitter} = require("node:events");
 const {readFileSync} = require("node:fs");
 const vm = require("node:vm");
 
-async function fixture(fail = false) {
+async function fixture(fail = false, installed = true) {
   const exports = {};
   const workers = [], timers = [], changes = [];
   const deps = {
@@ -14,7 +14,7 @@ async function fixture(fail = false) {
       return worker;
     }}},
     "./voiceModel.js": {ensureModel: async () => { if (fail) throw Error("offline"); },
-      isModelInstalled: () => true, modelPaths: () => ({})},
+      isModelInstalled: () => installed, modelPaths: () => ({})},
     "node:path": require("node:path"), "node:os": require("node:os"),
   };
   vm.runInNewContext(readFileSync(require.resolve("../dist/main/voice/neuralVoice.js"), "utf8"), {
@@ -50,4 +50,20 @@ test("local voice reports setup and worker initialization failures", async () =>
   const {voice, workers} = await fixture();
   workers[0].emit("message", {type:"error",message:"init failed"});
   assert.equal(voice.status("en"), "unavailable");
+});
+
+test("a reply waits for an installed voice that is still loading, and never for a download", async () => {
+  const {voice, workers, timers} = await fixture();
+  const sent = [];
+  workers[0].postMessage = m => sent.push(m);
+  const reply = voice.synthesize("Hello", "en");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sent.length, 0);
+  workers[0].emit("message", {type:"ready"});
+  timers.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sent[0].text, "Hello");
+  workers[0].emit("message", {type:"audio", id:sent[0].id, wav:"AQ=="});
+  assert.equal(await reply, "AQ==");
+  assert.equal(await (await fixture(false, false)).voice.synthesize("Hello", "en"), null);
 });

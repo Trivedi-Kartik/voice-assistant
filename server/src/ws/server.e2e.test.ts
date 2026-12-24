@@ -751,7 +751,8 @@ describe("server WebSocket protocol, end to end (in-process, no external service
     send(c, { type: "tool_result", callId: call.callId, result: { ok: true, message: "opened" } });
     await waitForMsg(c, (m) => m.type === "assistant_text");
 
-    expect(texts(c)).toEqual(["Opened it for you."]);
+    // A page opened in the user's browser cannot be read back, so the reply is fixed text, not the model's.
+    expect(texts(c)).toEqual(["I opened that in your browser. I can't read the page from here."]);
     expect(types(c).indexOf("tool_call")).toBeLessThan(types(c).indexOf("assistant_text"));
     expect(vi.mocked(runLlmStep)).toHaveBeenCalledTimes(2);
   });

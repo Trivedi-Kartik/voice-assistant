@@ -101,11 +101,13 @@ class NeuralVoice {
   }
 
   // Returns base64 WAV, or null for a text-only reply.
-  synthesize(text: string, language: string): Promise<string | null> {
+  async synthesize(text: string, language: string): Promise<string | null> {
     const voice = VOICES[language];
-    if (this.status(language) !== "ready" || !this.proc) return Promise.resolve(null);
+    // Already downloaded, only loading: worth waiting for. A download can take many minutes, so that is not.
+    for (let i = 0; i < 60 && this.status(language) === "preparing" && isModelInstalled(); i++) await new Promise((r) => setTimeout(r, 250));
+    if (this.status(language) !== "ready" || !this.proc) return null;
     const clean = text.slice(0, MAX_TEXT).trim();
-    if (!clean) return Promise.resolve(null);
+    if (!clean) return null;
     const id = this.nextId++;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {

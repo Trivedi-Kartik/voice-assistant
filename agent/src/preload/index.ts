@@ -4,13 +4,7 @@ import { contextBridge, ipcRenderer } from "electron";
 // ever exposed directly — just this narrow, explicit set of calls. See
 // docs/ARCHITECTURE.md "Project structure".
 contextBridge.exposeInMainWorld("jarvis", {
-  // Plain string, not an IPC call — renderer needs this synchronously to
-  // decide which TTS engine to construct. See renderer/audio/ttsPlayback.ts.
   platform: process.platform,
-  tts: {
-    speak: (text: string, language: string) => ipcRenderer.invoke("tts:speak", text, language),
-    stop: () => ipcRenderer.send("tts:stop"),
-  },
   voice: {
     status: (language: string) => ipcRenderer.invoke("voice:status", language),
     onStatusChanged: (cb: () => void) => {
@@ -51,6 +45,10 @@ contextBridge.exposeInMainWorld("jarvis", {
   screenPermission: {
     get: () => ipcRenderer.invoke("screenPermission:get") as Promise<boolean>,
     set: (on: boolean) => ipcRenderer.invoke("screenPermission:set", on) as Promise<boolean>,
+  },
+  browserLink: {
+    connected: () => ipcRenderer.invoke("browserLink:connected") as Promise<boolean>,
+    showFolder: () => ipcRenderer.invoke("browserLink:showFolder") as Promise<void>,
   },
   pcAgent: {
     get: () => ipcRenderer.invoke("pcAgent:get") as Promise<boolean>,

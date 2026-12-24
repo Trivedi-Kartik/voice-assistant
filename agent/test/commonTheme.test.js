@@ -18,7 +18,7 @@ test("shared theme covers consent, both auth modes and all signed-in panels", as
       const root = createRoot(document.getElementById("root"));
       window.setMic = state => useAppStore.getState().setMicState(state);
       const off = {get: async () => false};
-      window.jarvis = {customApps: {list: async () => []}, pcAgent: off, screenPermission: off, chromeControl: off,
+      window.jarvis = {customApps: {list: async () => []}, pcAgent: off, browserLink: { connected: async () => false }, screenPermission: off, chromeControl: off,
         planner:{get: async () => ({providers: [], current: null})}};
       window.show = (key, language) => flushSync(() => {
         useAppStore.getState().setLanguage(language);

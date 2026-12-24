@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const { clientFeatures, normalizeBeta } = require("../dist/main/agent/pcAgentBeta.js");
 
-// docs/plans/2026-12-12-restore-computer-use-default.md: the beta flag is off by default, and "assistant_audio"
+// docs/plans/2026-12-12-restore-computer-use-default.md: the beta is on by default since 2026-12-24 (owner: most users never open Settings), and "assistant_audio"
 // must be sent with every client_hello (the server sets supportsServerAudio from it on each hello).
 test("beta off: local speech retains the screen-denial signal", () => {
   assert.deepStrictEqual(clientFeatures(false), ["assistant_audio", "local_tts"]);
@@ -12,11 +12,12 @@ test("beta on: pc_agent is announced alongside assistant_audio", () => {
   assert.deepStrictEqual(clientFeatures(true).sort(), ["assistant_audio", "local_tts", "pc_agent", "write_preview"]);
 });
 
-test("anything other than an explicit true is treated as off (missing or corrupt setting)", () => {
-  for (const v of [undefined, null, "true", 1, {}, false, "yes"]) {
+test("a setting never chosen is on; switched off or corrupt stays off", () => {
+  assert.strictEqual(normalizeBeta(undefined), true);
+  assert.strictEqual(normalizeBeta(true), true);
+  for (const v of [null, "true", 1, {}, false, "false"]) {
     assert.strictEqual(normalizeBeta(v), false, `value ${JSON.stringify(v)}`);
   }
-  assert.strictEqual(normalizeBeta(true), true);
 });
 
 const { screenPermissionOn, clientFeatures: features2 } = require("../dist/main/agent/pcAgentBeta.js");

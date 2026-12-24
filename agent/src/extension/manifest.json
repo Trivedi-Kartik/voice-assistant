@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Karvix",
+  "version": "0.1.0",
+  "description": "Lets the Karvix app on this computer open, read and operate pages in this browser when you ask it to.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsfbCE88L5AUDQSU/rPDYQqHrnFyj1t8YuBULjDL/PbTevrBrah8YKgAspOPp/MMAAlNGve64aQx0G4fJYs1UqWI6j5kfid4rfGaJMgNcLCoXyCtxLtx1tZFzpc6w0RAdnvAw/zr7RVq8pqzQxwBO1HGxXpjs2NRtUwi8Rm7ooytUIRYClKQjqkcNtpCH7dAlZ6sCM0ZYut5McI7lL4m+b9GzTz12gN8GlYGLf3tFCyqudsEUucgkwR7lx/zhAgpyG4LiKMs53WHHPtbFn+7Yjnl+8ab8cAIED/9xbLATGM5yUyGPcW96qbbf+ZQRX3D4TGe0E1eYvOODIOpeuZN67wIDAQAB",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "nativeMessaging",
+    "scripting",
+    "tabs",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "extension/background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Karvix"
+  }
+}

@@ -1,12 +1,13 @@
 # agent/src/main/agent/browser
 
-**Purpose.** The PC agent's web route: drives a dedicated Karvix Chrome profile with Playwright through the page's DOM (buttons, fields, links by name), not pixels. The user signs into their sites once in that profile.
+**Purpose.** The PC agent's web route: drives a dedicated Karvix Chrome profile with Playwright through the page's DOM (buttons, fields, links by name), not pixels. The user signs into their sites once in that profile. Since 24 December 2026 this is the fallback: with the Karvix extension connected, `extensionBrowser.ts` works in the user's own browser instead.
 
 ## Files
 
 | File | Responsibility |
 |---|---|
 | `browser.ts` | `webAction()` for `web_open`, `web_observe`, `web_scroll`, `web_back`, `web_read`, `web_click`, `web_fill`, `web_press`; `closeBrowser()`; Chrome discovery; persistent-context launch; snapshot formatting. Open reports HTTP errors and scroll checks the settled top-level viewport. |
+| `extensionBrowser.ts` | `extensionAction()`: the same `web_*` actions in the user's own browser through `../browserLink`. Holds all rules for that route, including a yes before moving on to, or typing into, another site once a page has been read. `openInOwnBrowser()` serves `open_url`/`web_search`. |
 | `pageScript.ts` | `collectPage()`: runs inside the page (serialised by `page.evaluate`, so it must be self-contained, no imports). Collects interactive elements, tags each with a stable `data-kvx` id, flags `secret` and `risky`. |
 
 ## How it fits

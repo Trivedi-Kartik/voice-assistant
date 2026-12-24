@@ -15,10 +15,6 @@ export interface SpeechChunk {
 
 export interface JarvisApi {
   platform: NodeJS.Platform;
-  tts: {
-    speak(text: string, language: string): Promise<void>;
-    stop(): void;
-  };
   voice: {
     status(language: string): Promise<import("../shared/voiceStatus").VoiceStatus>;
     onStatusChanged(cb: () => void): () => void;
@@ -54,6 +50,10 @@ export interface JarvisApi {
   screenPermission: {
     get(): Promise<boolean>;
     set(on: boolean): Promise<boolean>;
+  };
+  browserLink: {
+    connected(): Promise<boolean>;
+    showFolder(): Promise<void>;
   };
   pcAgent: {
     get(): Promise<boolean>;

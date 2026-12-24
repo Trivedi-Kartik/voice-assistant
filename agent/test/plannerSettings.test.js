@@ -21,7 +21,7 @@ test("switching PC providers discards credentials and saves only the new draft",
     const off = { get: async () => false };
     window.saved = [];
     window.jarvis = {
-      customApps: { list: async () => [] }, pcAgent: off, screenPermission: off, chromeControl: off,
+      customApps: { list: async () => [] }, pcAgent: off, browserLink: { connected: async () => false }, screenPermission: off, chromeControl: off,
       planner: {
         get: async () => ({ providers: [{ id: "google", label: "Gemini" }, { id: "groq", label: "Groq" }], current: null }),
         set: async (...args) => { window.saved.push(args); },

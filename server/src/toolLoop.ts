@@ -14,6 +14,7 @@ import {
   CONFIRMATION_PROMPTS,
 } from "./tools/schemas.js";
 import { TOOL_NAMES } from "./tools/toolNames.js";
+import { withTabWords } from "./agent/tabWords.js";
 import { browserControlScript, type BrowserScript } from "./agent/intents.js";
 import { isDesktopAppendWithReminder, isStandaloneDesktopAppend } from "./agent/desktopAppend.js";
 import { getMessages } from "./i18n/messages.js";
@@ -124,6 +125,10 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
     ...(pcAgent ? AGENT_TOOL_SCHEMAS : []),
   ];
   let pendingConfirmation: { name: string; args: unknown } | undefined;
+  // These only hand a page to the user's browser; nothing of it comes back.
+  const OPEN_ONLY = new Set(["web_search", "open_url"]);
+  let readable = false; // the page opened in a browser the PC agent can read
+  let openedOnly: boolean | undefined; // true while every tool this turn only opened a page
   const outcomeSteps: OutcomeStep[] = []; // V4c-1: verified outcomes of this turn
   const currentUser = deps.history.at(-1);
   const previewRequest = pcAgent && deps.capabilities.includes("write_preview") && currentUser?.role === "user";
@@ -225,7 +230,10 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
     deps.history.push(assistantMessage);
 
     if (toolCalls.length === 0) {
-      const finalText = summarizeOutcomes(outcomeSteps, deps.language) ?? sanitizeAssistantText(assistantMessage.content, deps.language);
+      // Seen with the real model: after a search it stated an invented price, match result and weather.
+      const honest = openedOnly ? (readable ? messages.openedCanRead : messages.openedInBrowser) : undefined;
+      if (honest) assistantMessage.content = honest;
+      const finalText = summarizeOutcomes(outcomeSteps, deps.language) ?? honest ?? sanitizeAssistantText(assistantMessage.content, deps.language);
       deps.send({ type: "assistant_text", text: finalText });
       await appendMessage(deps.conversationId, "assistant", finalText).catch((err) =>
         console.error("[toolLoop] appendMessage(assistant) failed", err)
@@ -283,16 +291,21 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
       try {
         result = serverSide
           ? await deps.handleServerTool(call.name, call.args, deps.userMessageId)
-          : await deps.dispatchToolCall(call.id, call.name, call.args);
+          : await deps.dispatchToolCall(call.id, call.name, OPEN_ONLY.has(call.name) ? withTabWords(call.name, call.args as Record<string, unknown>, currentUser?.role === "user" ? currentUser.content : "") : call.args);
       } finally {
         endTool?.();
       }
       const outcomeStep = outcomeFromToolResult(call.name, result);
+      openedOnly = (openedOnly ?? true) && OPEN_ONLY.has(call.name) && result.ok;
       if (outcomeStep) outcomeSteps.push(outcomeStep);
       if (call.name === "set_reminder") {
         result = verifiedReminder(result)
           ? { ok: true, message: "Reminder saved and verified." }
           : { ok: false, message: messages.unverifiedReminder };
+      }
+      if (pcAgent && OPEN_ONLY.has(call.name) && result.ok) {
+        readable = (result.data as { readable?: unknown } | undefined)?.readable === true;
+        result = { ...result, message: `${result.message} You have not seen the page. If the user asked for anything beyond opening it (an answer, a price, a click), call pc_task now with the full goal and the address.` };
       }
       // A pause may carry a stored version of the question (the spoken one quotes untrusted text): the model and the
       // database only ever see the stored one.

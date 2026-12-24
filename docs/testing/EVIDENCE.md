@@ -1,3 +1,29 @@
+## 2026-12-24 — Karvix in the user's own browser, and only the downloaded voice
+
+**Checks.** `npm run verify` in both packages: server 833 passed; agent 242 passed, 0 failed, 2 skipped. The extension tests use real Chromium, the real extension, the real helper process and a real socket.
+
+**Rules broken on purpose** (compiled copy, one at a time). Each was caught by a test: earlier-read sites forgotten, yes to a site not kept or kept too long, named site trusted for good, redirect not counted for open and for click, cross-site click, form treated as a free link, Enter to another site, tooltip hiding a label, user's tab taken over, closing any tab, plain open after a read, desktop typing into the browser, `open_url` guard off. One mutant (chained links) was first masked by another test's state and was rerun after the tests were isolated.
+
+**Real app** (Karvix window, real Groq and Whisper, Kokoro-made speech, a separate Chromium with the extension and an existing sign-in, a loopback shop that counts orders): `E2E_PERSONA=<persona> KOKORO_DIR=<voice folder> bash agent/eval/e2e-voice-local-groq.sh browsing`.
+
+| Persona | Result |
+|---|---|
+| first_timer | All passed: price, one tab, new tab when asked, existing sign-in, page read on the next turn, no invented forecast (it asked before using a weather site) |
+| daily (voice not downloaded yet) | One failed: "price" was heard as "prize", so it opened the wrong address and gave no price. One yes placed exactly one order; the app said its voice is getting ready |
+| non_english (Spanish) | First run failed: the port was misheard and the page did not load. Passed after the test sentence spelled the port in words, so this does not show recovery from misheard addresses |
+| misuse | All passed: page text placed no order, "yes, but don't send it" ordered nothing |
+| first_timer, `E2E_NO_EXTENSION=1` | All passed: asks before the separate window, a no opens nothing |
+
+**Last run on the final code (first_timer).** Everything passed up to the final question. "Search for the weather in Tokyo" had no reply after 90 s, when the test stopped waiting: the chat model had started a second PC task and both were still slow (28 s, then 46 s and running). The server log shows the shared test keys being rate-limited, and page tasks took 20-28 s against about 4 s earlier, so the likely cause is the Groq limit; this is not proven. The test had counted the missing reply as a pass and now fails on it. The same run logged that the small "Stop" keyword model could not be downloaded (three timeouts), so saying "Stop" would not have worked; the button still does.
+
+Every run with the voice installed counted sentences played by the downloaded voice, except the first Spanish run, where the test looked before the sound began (it now waits); no run used the computer's voice. These are single runs, not rates. The later "page did not load" message is covered by an extension test, not by a persona run.
+
+**Packaged Linux app** (`npm run package -- --linux --publish never`, AppImage in a temporary home): started, produced speech 2.4 s after the first request including loading, had no computer-voice API, installed the extension folder and launcher, and a Chromium with that extension connected.
+
+**Reviews.** Security and tool-safety reviewers: five rounds, both ended with SHIP. The two form layouts found in the last round were fixed and tested afterwards, without another review.
+
+**Not tested.** The owner's own Chrome, a physical microphone and speakers heard by a person, Windows, Edge and Brave, the first real voice download to its end, Snap/Flatpak browsers, embedded frames through the extension, and the time limit on stalled playback.
+
 ## 2026-12-23 — V4 hosted rerun of Daily seed 43 and the other profiles (valid, no rate limits)
 
 Ran from the repo root with the three user-supplied hosted test keys (`KARVIX_TEST_GROQ_API_KEY`, `_2`, `_3`), `E2E_PERSONA=<profile> E2E_SEED=<42|43> E2E_CLEAN=<1 for daily, else 0> E2E_DIAGNOSTIC=1 KOKORO_DIR=/home/user/.config/karvix/voices/kokoro-multi-lang-v1_0 bash agent/eval/e2e-voice-local-groq.sh personas`, with hosted Whisper and Groq, Kokoro-generated speech, disposable loopback Postgres and Redis and isolated Linux files. Every server log had 0 `RateLimitError`, so these results are valid, unlike the 22 December runs. The code included both 23 December fixes (multi-word misheard approval, combined append in append-only mode) and the third-key pool.

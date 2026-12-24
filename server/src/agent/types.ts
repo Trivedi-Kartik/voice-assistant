@@ -19,7 +19,7 @@ export interface ActionResult {
   // The client's own safety gate refused to run this without explicit confirmation (e.g. overwriting
   // an existing file). `prompt` is what to ask the user.
   // kind/target let the server phrase the question in the user's language; prompt is the client's English fallback.
-  needsConfirmation?: { prompt: string; kind?: "delete" | "overwrite" | "click" | "screen" | "clipboard" | "shortcut" | "restart_browser" | "create" | "append"; target?: string;
+  needsConfirmation?: { prompt: string; kind?: "delete" | "overwrite" | "click" | "screen" | "clipboard" | "shortcut" | "restart_browser" | "site" | "own_window" | "front_tab" | "create" | "append"; target?: string;
     // write_preview only (kind create/append): size and a device-redacted excerpt of the text about to be written.
     preview?: { bytes: number; excerpt: string; existingBytes?: number } };
   observation?: Observation; // fresh state after the action, when cheap to include
