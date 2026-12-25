@@ -85,7 +85,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     id: "open_url",
-    description: "Open a specific URL in the browser. It only shows the page to the user; you cannot read it.",
+    description: "Open a specific URL in the browser. It only shows the page to the user; you cannot read it. " +
+      "Only for a request that names a site and nothing else. If the user also says a product, person or topic ('open example.com blue kettle price'), they want that found: use pc_task when you have it.",
     kind: "client",
     riskLevel: "low",
     permissions: ["network", "process-launch"],

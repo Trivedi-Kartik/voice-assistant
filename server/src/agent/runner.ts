@@ -1,3 +1,4 @@
+import { getRetryAfterSeconds, isGroqRateLimit, sleep } from "../groqErrors.js";
 import { v4 as uuid } from "uuid";
 import type { ChatMessage } from "../llm.js";
 import { AGENT_ACTION_NAMES, VISION_CLICK_ENABLED } from "./actions.js";
@@ -13,6 +14,9 @@ import type { ActionResult, AgentAction, AgentDevice, AgentOutcome, AgentStatus,
 // Actions that send something to (or navigate toward) the outside world.
 const FIRST_QUESTIONS = new Set(["site", "front_tab", "own_window"]);
 const OUTBOUND_ACTIONS = new Set(["web_open", "open_url", "web_fill", "web_press", "web_click"]);
+
+const MAX_BUSY_WAIT_S = 30;
+const MAX_BUSY_TOTAL_S = 45;
 
 export const AGENT_LIMITS = {
   maxSteps: 40,
@@ -111,6 +115,7 @@ export class AgentRunner {
   private cancelled = false;
   private pending?: Pending;
   private sawPage = false;
+  private busySeconds = 0; // waited for Groq in this task
   private answeredTarget?: string;
   private answeredKind?: string; // what the last device question was about
   // The user agreed (once, by voice) that this task may look at their screen and use the mouse. Per task, never persisted.
@@ -248,6 +253,14 @@ export class AgentRunner {
       try {
         decision = await this.opts.planner.next(this.messages);
       } catch (err) {
+        // Real bug: a task was dropped after 11 s of work because every key was busy for another 10 s.
+        const busy = isGroqRateLimit(err) ? getRetryAfterSeconds(err) : null;
+        if (busy !== null && busy <= MAX_BUSY_WAIT_S && this.busySeconds + busy <= MAX_BUSY_TOTAL_S) {
+          this.busySeconds += busy;
+          this.opts.onStatus?.({ state: "step", text: `Groq is busy, going on in ${Math.ceil(busy)} seconds` });
+          for (let left = busy * 1000 + 250; left > 0 && !this.cancelled; left -= 500) await sleep(Math.min(left, 500));
+          continue;
+        }
         console.error("[agent] planner failed", err instanceof Error ? err.message : err);
         // A provider problem the user can act on (bad key, unknown model, no credit…) is spoken as such.
         const friendly = (err as { userMessage?: unknown })?.userMessage;

@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import Groq from "groq-sdk";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentRunner, AGENT_LIMITS } from "./runner.js";
 import { classifyAction } from "./safety.js";
 import { toInternalAction, AGENT_ACTION_NAMES } from "./actions.js";
@@ -637,5 +638,36 @@ describe("an address made from the user's words inside a task", () => {
     const { dev, calls } = device();
     await runner(scripted([act(first, first === "web_open" ? { url: "http://localhost:8888/" } : {}), act("web_open", { url: made }), act("done", { summary: "ok" })]).planner, dev, { said }).r.start();
     expect(calls.at(-1)?.args.url).toBe(made);
+  });
+});
+
+describe("a task while Groq is busy", () => {
+  const limited = (seconds: number) => new Groq.RateLimitError(429, undefined, "limited", { "retry-after": String(seconds) } as never);
+  const failing = (errors: unknown[]): Planner => ({ next: vi.fn(async () => { const e = errors.shift(); if (e) throw e; return act("done", { summary: "ok" }); }) });
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("waits a short limit out, says so, and finishes", async () => {
+    const { r, statuses } = runner(failing([limited(10)]), device().dev);
+    const done = r.start();
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(JSON.stringify(statuses)).toContain("going on in 10 seconds");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(done).resolves.toMatchObject({ kind: "done" });
+  });
+
+  it.each([["a long limit", [limited(864)]], ["limits that keep coming", [limited(26), limited(26), limited(26)]]])("gives up on %s", async (_n, errors) => {
+    const done = runner(failing(errors), device().dev).r.start();
+    await vi.advanceTimersByTimeAsync(40_000);
+    await expect(done).resolves.toMatchObject({ kind: "failed" });
+  });
+
+  it("stops at once when the user stops it during the wait", async () => {
+    const { r } = runner(failing([limited(25)]), device().dev);
+    const done = r.start();
+    await vi.advanceTimersByTimeAsync(1_000);
+    r.cancel();
+    await vi.advanceTimersByTimeAsync(600);
+    await expect(done).resolves.toMatchObject({ kind: "cancelled" });
   });
 });
