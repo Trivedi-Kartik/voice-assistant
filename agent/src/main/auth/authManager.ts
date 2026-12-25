@@ -1,3 +1,4 @@
+import { waitForServer } from "./serverAwake.js";
 import { memoryId, parseMemoryPage, type MemoryPage } from "../../shared/memories.js";
 import { parseActivity, type ActivityItem } from "../../shared/activity.js";
 import { parseDailyUsage, type DailyUsage } from "../../shared/dailyUsage.js";
@@ -64,10 +65,12 @@ class AuthManager {
   private refreshInFlight: Promise<void> | null = null;
 
   async signup(email: string, password: string): Promise<void> {
+    await waitForServer(SERVER_HTTP_URL);
     this.applyTokens(await this.postCredentials("/auth/signup", email, password));
   }
 
   async login(email: string, password: string): Promise<void> {
+    await waitForServer(SERVER_HTTP_URL);
     this.applyTokens(await this.postCredentials("/auth/login", email, password));
   }
 

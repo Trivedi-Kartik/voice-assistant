@@ -75,6 +75,14 @@ function createDriver({ server, kokoro, out, label, seed = 42 }) {
     if (await app.evaluate(({ app: a }) => a.getPath("home")) !== home) throw new Error("Electron did not use the isolated home");
     await page.waitForLoadState("domcontentloaded");
     d.page = page; d.app = app;
+    // The owner took a test window for the real app and tried to sign in to it. Say what it is; clicks pass through.
+    await page.evaluate(() => {
+      const note = document.createElement("div");
+      note.textContent = "AUTOMATIC TEST - please do not use or close";
+      note.setAttribute("aria-hidden", "true");
+      note.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:99999;pointer-events:none;background:#b00020;color:#fff;font:bold 13px sans-serif;text-align:center;padding:4px";
+      document.body.appendChild(note);
+    });
     // Counts sound that reached the speakers; the test's own microphone feed uses another output.
     await page.exposeFunction("__played", () => { played++; });
     await page.evaluate(() => { const c = AudioNode.prototype.connect; AudioNode.prototype.connect = function (to, ...x) { if (to instanceof AudioDestinationNode) window.__played(); return c.call(this, to, ...x); }; });

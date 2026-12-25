@@ -11,6 +11,7 @@
 | File | Responsibility |
 |---|---|
 | `authManager.ts` | `authManager` singleton: `signup`, `login`, `tryRestoreSession` (`restored` / `none` / `unavailable`), `logout`, `getWsTicket`, proactive refresh at 80% of TTL, `setLanguage`, `setGroqKey` (BYOK), planner-model get/set/clear, `describeScreenshot` (`/vision/describe`), `locateOnScreen` (`/vision/locate`). Exports `SERVER_HTTP_URL`. |
+| `serverAwake.ts` | `waitForServer()`: before a sign-in or sign-up, waits up to 60 s for a sleeping server on `/ready`; the credentials are sent only once. |
 | `tokenStore.ts` | Saves/loads/clears the refresh token in `userData/auth.enc` via Electron `safeStorage` (mode 0600). Never throws on save. |
 | `deviceId.ts` | Random UUID persisted in `electron-store` (`device`); `getDeviceName()` is `os.hostname()`. |
 

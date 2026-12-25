@@ -43,7 +43,7 @@ describe("withGroqKey (shared key pool)", () => {
     const run = vi.fn(async () => { throw rateLimit(); });
     await expect(withGroqKey("users-own-key", run)).rejects.toThrow("429");
     expect(run).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenCalledWith("users-own-key");
+    expect(run).toHaveBeenCalledWith("users-own-key", true);
   });
 
   it("does not fail over on errors that are not rate limits", async () => {

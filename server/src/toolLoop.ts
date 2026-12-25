@@ -14,7 +14,7 @@ import {
   CONFIRMATION_PROMPTS,
 } from "./tools/schemas.js";
 import { TOOL_NAMES } from "./tools/toolNames.js";
-import { withTabWords } from "./agent/tabWords.js";
+import { madeUpPath, withTabWords } from "./agent/tabWords.js";
 import { browserControlScript, type BrowserScript } from "./agent/intents.js";
 import { isDesktopAppendWithReminder, isStandaloneDesktopAppend } from "./agent/desktopAppend.js";
 import { getMessages } from "./i18n/messages.js";
@@ -111,6 +111,9 @@ export interface ToolLoopResult {
   pendingConfirmation?: { name: string; args: unknown };
 }
 
+// After this long in silence, a second PC task in the same turn is not started.
+const LONG_TURN_MS = 25_000;
+
 export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
   const messages = getMessages(deps.language);
   const pcAgent = deps.capabilities.includes(PC_AGENT_FEATURE);
@@ -126,6 +129,9 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
   ];
   let pendingConfirmation: { name: string; args: unknown } | undefined;
   // These only hand a page to the user's browser; nothing of it comes back.
+  const startedAt = Date.now();
+  let ranTask = false;
+  let skippedTask = false;
   const OPEN_ONLY = new Set(["web_search", "open_url"]);
   let readable = false; // the page opened in a browser the PC agent can read
   let openedOnly: boolean | undefined; // true while every tool this turn only opened a page
@@ -233,7 +239,9 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
       // Seen with the real model: after a search it stated an invented price, match result and weather.
       const honest = openedOnly ? (readable ? messages.openedCanRead : messages.openedInBrowser) : undefined;
       if (honest) assistantMessage.content = honest;
-      const finalText = summarizeOutcomes(outcomeSteps, deps.language) ?? honest ?? sanitizeAssistantText(assistantMessage.content, deps.language);
+      // The fixed summary replaces the model's words, so a task that was not started must be added to it.
+      const summary = summarizeOutcomes(outcomeSteps, deps.language);
+      const finalText = (summary && skippedTask ? `${summary} ${messages.taskSkipped}` : summary) ?? honest ?? sanitizeAssistantText(assistantMessage.content, deps.language);
       deps.send({ type: "assistant_text", text: finalText });
       await appendMessage(deps.conversationId, "assistant", finalText).catch((err) =>
         console.error("[toolLoop] appendMessage(assistant) failed", err)
@@ -289,12 +297,21 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
       const endTool = deps.stage?.(`tool:${call.name}`);
       let result: ToolResult;
       try {
-        result = serverSide
+        const said = currentUser?.role === "user" ? currentUser.content : "";
+        const front = call.name === "open_url" ? madeUpPath((call.args as { url?: unknown } | null)?.url, said) : undefined;
+        if (front && !pcAgent) call.args = { ...(call.args as object), url: front };
+        if (front && pcAgent) {
+          result = { ok: false, message: `The user did not say that address: its path was made from their words. Nothing was opened. Call pc_task now to open ${front} and find what they asked for there. Speech can be misheard, so look for similar words too.` };
+        } else if (call.name === "pc_task" && ranTask && Date.now() - startedAt > LONG_TURN_MS) {
+          skippedTask = true;
+          result = { ok: false, message: "The user has waited long enough, so no second task was started. Answer now: say what was found and what is still missing, and offer to continue." };
+        } else result = serverSide
           ? await deps.handleServerTool(call.name, call.args, deps.userMessageId)
-          : await deps.dispatchToolCall(call.id, call.name, OPEN_ONLY.has(call.name) ? withTabWords(call.name, call.args as Record<string, unknown>, currentUser?.role === "user" ? currentUser.content : "") : call.args);
+          : await deps.dispatchToolCall(call.id, call.name, OPEN_ONLY.has(call.name) ? withTabWords(call.name, call.args as Record<string, unknown>, said) : call.args);
       } finally {
         endTool?.();
       }
+      ranTask ||= call.name === "pc_task";
       const outcomeStep = outcomeFromToolResult(call.name, result);
       openedOnly = (openedOnly ?? true) && OPEN_ONLY.has(call.name) && result.ok;
       if (outcomeStep) outcomeSteps.push(outcomeStep);

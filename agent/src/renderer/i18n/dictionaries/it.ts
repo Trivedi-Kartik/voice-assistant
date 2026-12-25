@@ -40,6 +40,8 @@ export const it: Dictionary = {
     checkDetails: "Controlla email e password (la password deve avere almeno 8 caratteri).",
     tooManyAttempts: "Troppi tentativi. Attendi qualche minuto e riprova.",
     genericError: "Qualcosa è andato storto — riprova.",
+    connecting: "Connessione a Karvix. Può richiedere fino a un minuto.",
+    unreachable: "Non riesco a raggiungere Karvix. Controlla la connessione a internet e riprova.",
     pleaseWait: "Attendi…",
     needAccount: "Non hai un account? ",
     alreadyHaveAccount: "Hai già un account? ",

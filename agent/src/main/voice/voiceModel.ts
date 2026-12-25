@@ -12,7 +12,7 @@ const execFileAsync = promisify(execFile);
 
 // Natural local voice: Kokoro-82M v1.0 (Apache-2.0 weights), full-precision build from sherpa-onnx.
 // Downloaded once, automatically, into the app's data folder on first launch — no account, key or
-// configuration. Until it's ready (or if it ever fails) the app keeps using the system voice.
+// configuration. Until it's ready the app shows replies as text only.
 //
 // Why this exact build (measured on an Intel i3-1115G4, 2 cores, 2026-11-14):
 //   - v1.0 multi-lang has natural voices for en, hi, es, fr, it, pt (no de/th) and pronounces ANY word

@@ -79,6 +79,7 @@ async function prepare(): Promise<void> {
     if (message.ready) {
       clearTimeout(startup);
       ready = true;
+      tries = 0;
     } else if (active !== undefined && message.id === active) {
       finish(message.matched === true);
       if (message.matched) stopKeyword.end(message.id);
@@ -90,10 +91,21 @@ async function prepare(): Promise<void> {
     ready = false;
     active = undefined;
     finish(null);
+    again();
   });
   proc.postMessage({ type: "init", dir });
 }
 
+// A slow connection at launch must not leave spoken Stop off for the whole day.
+const PAUSES_MIN = [1, 5, 15, 30];
+let tries = 0;
+function again(): void {
+  setTimeout(prepareStopKeyword, PAUSES_MIN[Math.min(tries++, PAUSES_MIN.length - 1)] * 60_000).unref();
+}
+
 export function prepareStopKeyword(): void {
-  void prepare().catch((error: Error) => console.warn("[voice] spoken Stop unavailable:", error.message));
+  void prepare().catch((error: Error) => {
+    console.warn("[voice] spoken Stop unavailable, will try again:", error.message);
+    again();
+  });
 }

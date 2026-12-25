@@ -14,6 +14,7 @@ export function LoginScreen() {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [slow, setSlow] = useState(false);
   const t = useDictionary();
   const language = useAppStore(s => s.language);
 
@@ -28,6 +29,7 @@ export function LoginScreen() {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
+    const slowTimer = setTimeout(() => setSlow(true), 3000);
     try {
       if (mode === "login") {
         await window.jarvis.auth.login(email, password);
@@ -37,6 +39,8 @@ export function LoginScreen() {
     } catch (err) {
       setError(friendlyAuthError(err, t.login));
     } finally {
+      clearTimeout(slowTimer);
+      setSlow(false);
       setSubmitting(false);
     }
   }
@@ -83,6 +87,7 @@ export function LoginScreen() {
             />
           </div>
           {error && <div className="error-banner" role="alert">{error}</div>}
+          {slow && <p className="subtitle" role="status">{t.login.connecting}</p>}
           <button type="submit" className="cta" disabled={submitting}>
             {submitting ? t.login.pleaseWait : mode === "login" ? t.login.logInTab : t.login.signUpTab}
           </button>
@@ -104,8 +109,9 @@ export function LoginScreen() {
 }
 
 // Server error codes come through as "...Error: invalid_credentials". Show the translated sentence, never the raw code.
-function friendlyAuthError(err: unknown, t: { wrongCredentials: string; emailTaken: string; checkDetails: string; tooManyAttempts: string; genericError: string }): string {
+function friendlyAuthError(err: unknown, t: { wrongCredentials: string; emailTaken: string; checkDetails: string; tooManyAttempts: string; genericError: string; unreachable: string }): string {
   const text = err instanceof Error ? err.message : String(err);
+  if (text.includes("server_unreachable")) return t.unreachable;
   if (text.includes("too_many_requests")) return t.tooManyAttempts;
   if (text.includes("invalid_credentials")) return t.wrongCredentials;
   if (text.includes("email_already_registered")) return t.emailTaken;

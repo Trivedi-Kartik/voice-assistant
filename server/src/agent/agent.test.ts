@@ -622,3 +622,20 @@ describe("two questions on one step", () => {
     expect((await runner.resumeWithConfirmation(true)).kind).toBe("failed");
   });
 });
+
+describe("an address made from the user's words inside a task", () => {
+  const said = "open the blue kettle on localhost 8888";
+  const made = "http://localhost:8888/blue-kettle";
+  it.each(["web_open", "open_url"])("%s opens the front page, and the panel says so", async (name) => {
+    const { dev, calls } = device();
+    const { r, statuses } = runner(scripted([act(name, { url: made }), act("done", { summary: "ok" })]).planner, dev, { said });
+    await r.start();
+    expect(calls[0].args.url).toBe("http://localhost:8888/");
+    expect(JSON.stringify(statuses)).not.toContain("blue-kettle");
+  });
+  it.each(["web_read", "observe", "web_open"])("after %s showed a page, a link from it is opened as it is", async (first) => {
+    const { dev, calls } = device();
+    await runner(scripted([act(first, first === "web_open" ? { url: "http://localhost:8888/" } : {}), act("web_open", { url: made }), act("done", { summary: "ok" })]).planner, dev, { said }).r.start();
+    expect(calls.at(-1)?.args.url).toBe(made);
+  });
+});

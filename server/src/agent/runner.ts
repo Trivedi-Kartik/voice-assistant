@@ -3,7 +3,7 @@ import type { ChatMessage } from "../llm.js";
 import { AGENT_ACTION_NAMES, VISION_CLICK_ENABLED } from "./actions.js";
 import { classifyAction } from "./safety.js";
 import { confirmPrompt } from "./confirmPrompts.js";
-import { withTabWords } from "./tabWords.js";
+import { madeUpPath, withTabWords } from "./tabWords.js";
 import { writePreviewPrompt } from "./writePreviewPrompts.js";
 import { redirectedAppendName } from "./desktopAppend.js";
 import { getMessages } from "../i18n/messages.js";
@@ -110,6 +110,7 @@ export class AgentRunner {
   private startedAt = 0;
   private cancelled = false;
   private pending?: Pending;
+  private sawPage = false;
   private answeredTarget?: string;
   private answeredKind?: string; // what the last device question was about
   // The user agreed (once, by voice) that this task may look at their screen and use the mouse. Per task, never persisted.
@@ -366,6 +367,11 @@ export class AgentRunner {
   private async execute(action: AgentAction, toolCallId: string): Promise<AgentOutcome | undefined> {
     action = await this.resolveAppendCase(action);
     if (this.cancelled) return this.end({ kind: "cancelled" });
+    if ((action.name === "web_open" || action.name === "open_url") && !this.sawPage) {
+      // Until a page was seen there are no links to take an address from, so one made of the user's words is a guess.
+      const front = madeUpPath(action.args.url, this.opts.said ?? "");
+      if (front) action = { ...action, args: { ...action.args, url: front } };
+    }
     this.opts.onStatus?.({ state: "step", text: describe(action) });
     let result: ActionResult;
     try {
@@ -377,6 +383,7 @@ export class AgentRunner {
       return this.end({ kind: "failed", reason: "I lost the computer's reply. Check whether the action took effect before trying again." });
     }
     if (this.cancelled) return this.end({ kind: "cancelled" });
+    if (result.ok && (action.name.startsWith("web_") || action.name === "observe")) this.sawPage = true;
 
     if (action.name.startsWith("web_") && !result.ok &&
         (result.data as { code?: unknown } | undefined)?.code === "browser_closed") {

@@ -4,6 +4,15 @@ All notable changes to this project are logged here, most recent first.
 This file is updated every time we add or change something — treat it as the
 source of truth for "what actually exists right now" vs. the Roadmap's "what's next."
 
+## 2026-12-25 — Steadier voice, faster answers, misheard words
+
+- **Voice:** a sentence interrupted by a crash is spoken after the restart; a stuck sentence no longer blocks the next ones; a slow computer gets 40 s instead of 20 s per sentence; a failed voice download is tried again without restarting the app; crashes long apart no longer add up to a silent app.
+- **Groq limits:** a limited shared key is left at once for another one and rests only as long as Groq says (it was one hour). The Groq library no longer waits silently for up to a minute. When every key is limited, the shortest wait is used or reported.
+- After 25 s in one turn, a second PC task is not started: Karvix answers, and says when something was not done.
+- An address path made of the user's spoken words ("blue kettle prize") is not opened. Karvix opens the site and looks for it there.
+- **Sign-in:** Karvix waits up to a minute for a sleeping server and says it is connecting, instead of failing with "Something went wrong". If the server cannot be reached, it says so.
+- **Spoken "Stop":** its small download is tried again in the background, and its helper is restarted after a crash.
+
 ## 2026-12-24 — Karvix works in the user's own browser
 
 - **Karvix extension** (`agent/src/extension`) for Chrome, Edge and Brave: "open", "search", "in this tab", "in a new tab" and "read this page" work in the browser the user already uses, with their sign-ins. Settings shows whether it is connected and how to add it. Without it, pages open in the default browser as before, and a task that must read a page asks before using the separate Karvix window.

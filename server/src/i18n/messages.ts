@@ -25,6 +25,7 @@ export interface Messages {
   factSaveFailed: string;
   deviceDisconnected: string;
   unverifiedReminder: string;
+  taskSkipped: string;
   fileCaseConflict: string;
   browserClosed: string;
   unverifiedWrite: string;
@@ -57,6 +58,7 @@ const en: Messages = {
   factSaved: "Got it, I'll remember that.",
   factSaveFailed: "Couldn't save that right now.",
   deviceDisconnected: "Device disconnected before finishing this action.",
+  taskSkipped: "I didn't get to the rest. Shall I continue?",
   unverifiedReminder: "I couldn't confirm the reminder was saved. Please check before trying again.",
   fileCaseConflict: "A file with that name already exists with different capitalization. Check the exact file name before asking again.",
   browserClosed: "The browser tab is no longer available for that task. Check whether the last action took effect before trying again.",
@@ -90,6 +92,7 @@ const hi: Messages = {
   factSaved: "ठीक है, मैं इसे याद रखूँगा।",
   factSaveFailed: "अभी उसे सहेज नहीं पाया।",
   deviceDisconnected: "यह काम पूरा होने से पहले डिवाइस डिस्कनेक्ट हो गया।",
+  taskSkipped: "बाकी काम अभी नहीं हुआ। क्या मैं आगे बढ़ूँ?",
   unverifiedReminder: "रिमाइंडर सहेजे जाने की पुष्टि नहीं हो सकी। दोबारा कोशिश करने से पहले जाँच लें।",
   fileCaseConflict: "इसी नाम की फ़ाइल अलग बड़े या छोटे अक्षरों में मौजूद है। फिर से कहने से पहले सही फ़ाइल नाम जाँचें।",
   browserClosed: "उस काम के लिए ब्राउज़र टैब अब उपलब्ध नहीं है। फिर से कोशिश करने से पहले जाँच लें कि पिछला काम हुआ या नहीं।",
@@ -123,6 +126,7 @@ const es: Messages = {
   factSaved: "Entendido, lo recordaré.",
   factSaveFailed: "No pude guardar eso ahora mismo.",
   deviceDisconnected: "El dispositivo se desconectó antes de terminar esta acción.",
+  taskSkipped: "No llegué a hacer el resto. ¿Continúo?",
   unverifiedReminder: "No pude confirmar que se guardó el recordatorio. Compruébalo antes de intentarlo de nuevo.",
   fileCaseConflict: "Ya existe un archivo con ese nombre y otras mayúsculas. Comprueba el nombre exacto antes de volver a pedirlo.",
   browserClosed: "La pestaña del navegador ya no está disponible para esa tarea. Comprueba si se realizó la última acción antes de volver a intentarlo.",
@@ -156,6 +160,7 @@ const fr: Messages = {
   factSaved: "Compris, je m'en souviendrai.",
   factSaveFailed: "Je n'ai pas pu enregistrer cela pour le moment.",
   deviceDisconnected: "L'appareil s'est déconnecté avant la fin de cette action.",
+  taskSkipped: "Je n’ai pas fait le reste. Voulez-vous que je continue ?",
   unverifiedReminder: "Je n’ai pas pu confirmer l’enregistrement du rappel. Vérifiez avant de réessayer.",
   fileCaseConflict: "Un fichier de ce nom existe avec une casse différente. Vérifiez son nom exact avant de réessayer.",
   browserClosed: "L’onglet du navigateur n’est plus disponible pour cette tâche. Vérifiez si la dernière action a abouti avant de réessayer.",
@@ -189,6 +194,7 @@ const de: Messages = {
   factSaved: "Verstanden, das merke ich mir.",
   factSaveFailed: "Das konnte ich gerade nicht speichern.",
   deviceDisconnected: "Das Gerät hat die Verbindung getrennt, bevor diese Aktion abgeschlossen war.",
+  taskSkipped: "Den Rest habe ich noch nicht erledigt. Soll ich weitermachen?",
   unverifiedReminder: "Ich konnte das Speichern der Erinnerung nicht bestätigen. Prüfe es vor einem neuen Versuch.",
   fileCaseConflict: "Eine Datei mit diesem Namen hat eine andere Groß- und Kleinschreibung. Prüfe den genauen Namen vor einem neuen Versuch.",
   browserClosed: "Der Browser-Tab ist für diese Aufgabe nicht mehr verfügbar. Prüfe vor einem neuen Versuch, ob die letzte Aktion ausgeführt wurde.",
@@ -222,6 +228,7 @@ const it: Messages = {
   factSaved: "Capito, me lo ricorderò.",
   factSaveFailed: "Non sono riuscito a salvarlo in questo momento.",
   deviceDisconnected: "Il dispositivo si è disconnesso prima che questa azione fosse completata.",
+  taskSkipped: "Non ho fatto il resto. Continuo?",
   unverifiedReminder: "Non ho potuto confermare il salvataggio del promemoria. Controlla prima di riprovare.",
   fileCaseConflict: "Esiste già un file con quel nome ma con maiuscole diverse. Controlla il nome esatto prima di riprovare.",
   browserClosed: "La scheda del browser non è più disponibile per questa attività. Controlla se l’ultima azione è andata a buon fine prima di riprovare.",
@@ -255,6 +262,7 @@ const pt: Messages = {
   factSaved: "Entendido, vou lembrar disso.",
   factSaveFailed: "Não consegui salvar isso agora.",
   deviceDisconnected: "O dispositivo desconectou antes de concluir esta ação.",
+  taskSkipped: "Não cheguei a fazer o resto. Continuo?",
   unverifiedReminder: "Não consegui confirmar que o lembrete foi salvo. Confira antes de tentar de novo.",
   fileCaseConflict: "Já existe um arquivo com esse nome e outra capitalização. Confira o nome exato antes de tentar de novo.",
   browserClosed: "A aba do navegador não está mais disponível para essa tarefa. Confira se a última ação foi concluída antes de tentar novamente.",
@@ -288,6 +296,7 @@ const th: Messages = {
   factSaved: "รับทราบ ฉันจะจำไว้",
   factSaveFailed: "ตอนนี้บันทึกไม่ได้",
   deviceDisconnected: "อุปกรณ์หลุดการเชื่อมต่อก่อนที่การทำงานนี้จะเสร็จสิ้น",
+  taskSkipped: "ส่วนที่เหลือยังไม่ได้ทำ ให้ทำต่อไหม",
   unverifiedReminder: "ฉันยืนยันไม่ได้ว่าบันทึกการเตือนแล้ว โปรดตรวจสอบก่อนลองอีกครั้ง",
   fileCaseConflict: "มีไฟล์ชื่อนี้อยู่แล้วแต่ใช้ตัวพิมพ์ต่างกัน ตรวจสอบชื่อไฟล์ที่ตรงกันก่อนขออีกครั้ง",
   browserClosed: "ไม่สามารถใช้แท็บเบราว์เซอร์เดิมกับงานนี้ได้แล้ว ตรวจสอบว่าการดำเนินการล่าสุดสำเร็จหรือไม่ก่อนลองอีกครั้ง",

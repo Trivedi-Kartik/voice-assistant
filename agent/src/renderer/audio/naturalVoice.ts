@@ -2,7 +2,7 @@ import { splitIntoSpeechChunks } from "../../shared/speechChunks";
 import { SpeechQueue } from "./speechQueue";
 import type { TtsEngine } from "./ttsPlayback";
 
-// Only Kokoro may speak. The main process bounds each synthesis request to 20s.
+// Only Kokoro may speak. The main process bounds each synthesis request: 40s a try, one more try after a crash.
 export class NaturalVoiceEngine implements TtsEngine {
   private readonly queue = new SpeechQueue();
   private generation = 0;

@@ -40,6 +40,8 @@ export const fr: Dictionary = {
     checkDetails: "Vérifiez l'e-mail et le mot de passe (au moins 8 caractères pour le mot de passe).",
     tooManyAttempts: "Trop de tentatives. Patientez quelques minutes puis réessayez.",
     genericError: "Une erreur s'est produite — réessaie.",
+    connecting: "Connexion à Karvix. Cela peut prendre jusqu’à une minute.",
+    unreachable: "Impossible de joindre Karvix pour le moment. Vérifiez votre connexion internet et réessayez.",
     pleaseWait: "Patiente…",
     needAccount: "Besoin d'un compte ? ",
     alreadyHaveAccount: "Tu as déjà un compte ? ",

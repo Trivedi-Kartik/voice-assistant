@@ -56,6 +56,32 @@ export function namesSite(url: unknown, said: string): boolean {
   return m !== null && heard(m[1].replace(/-/g, "[ -]?"));
 }
 
+// "Open example.com, blue kettle price" is not example.com/blue-kettle-price. A single path of two or more words,
+// at least half of them the user's own (the model may correct one), when no "slash" was said, was made up from speech (and speech is often misheard). Returns the front page instead.
+const SLASH = /\/|\b(slash|barra|schrägstrich|sbarra)\b|स्लैश|สแลช|ทับ/i;
+export function madeUpPath(url: unknown, said: string): string | undefined {
+  let path: string, u: URL;
+  try {
+    u = new URL(String(url));
+    path = decodeURIComponent(u.pathname.slice(1).replace(/\/$/, "")).normalize("NFC").toLowerCase();
+  } catch {
+    return undefined;
+  }
+  if (!/^https?:$/.test(u.protocol) || u.search || path.includes("/") || SLASH.test(said)) return undefined;
+  // A file name ("test.html"), or a path given exactly as written ("about-us"), is an address and not a description.
+  if (/\.[a-z][a-z0-9]{1,4}$/.test(path) || (/[-_.]/.test(path) && said.normalize("NFC").toLowerCase().includes(path))) return undefined;
+  const words = path.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+  const heard = new Set(said.normalize("NFC").toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u));
+  // Also joined together: "BlueKettlePrize". Two or more neighbouring spoken words must make up exactly the whole path.
+  const inOrder = said.normalize("NFC").toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+  const joined = words.length === 1 && inOrder.some((_w, i) => {
+    let text = inOrder[i];
+    for (let j = i + 1; j < inOrder.length && text.length < path.length; j++) if ((text += inOrder[j]) === words[0]) return true;
+    return false;
+  });
+  return joined || (words.length >= 2 && words.filter((w) => heard.has(w)).length * 2 >= words.length) ? `${u.origin}/` : undefined;
+}
+
 // Whatever the model put in these fields is dropped; only the user's words fill them.
 export function withTabWords(name: string, args: Record<string, unknown>, said: string): Record<string, unknown> {
   const { where: _where, frontTab: _frontTab, named: _named, ...rest } = args;

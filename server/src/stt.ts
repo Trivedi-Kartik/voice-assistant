@@ -1,6 +1,6 @@
 import Groq, { APIConnectionTimeoutError, toFile } from "groq-sdk";
 import { addGroqSeconds } from "./turnUsage.js";
-import { isGroqRateLimit, getRetryAfterSeconds, sleep } from "./groqErrors.js";
+import { isGroqRateLimit, isTransientGroqError, getRetryAfterSeconds, sleep } from "./groqErrors.js";
 import { withGroqKey } from "./groqPool.js";
 
 const MAX_STT_RETRIES = 3;
@@ -8,6 +8,7 @@ const RATE_LIMIT_RETRY_DELAY_MS = 1500;
 // Same reasoning as llm.ts: a long wait means a quota reset, not a momentary
 // burst — retrying every 1.5s against a 10-minute reset is pointless.
 const MAX_SHORT_RATE_LIMIT_WAIT_SECONDS = 5;
+const MAX_TOTAL_WAIT_MS = 8000;
 const RECOVERY_TIMEOUT_MS = 6000;
 
 // Whisper isn't a streaming ASR API — the client streams audio chunks as they're
@@ -18,10 +19,10 @@ const RECOVERY_TIMEOUT_MS = 6000;
 // ordinary turns. Invalid audio is left to bubble up to the session's error handling.
 // A short vocabulary hint for Whisper. Without it, product names are mishearings waiting to happen ("Chrome" became
 // "Crown" in a real run). Names are not translated, so the same list is used for every language.
-// A speech-recognition call that stalls must not hold the whole turn: give up after 15 s and retry once (the SDK default is
-// 60 s with 2 retries, which let one dead connection block a turn for most of a minute).
+// A speech-recognition call that stalls must not hold the whole turn: give up after 15 s. The SDK's own retries are
+// off: on a rate limit they wait for up to a minute and tell nobody. One retry is done in transcribeAudioWithKey.
 export function sttClientOptions(apiKey: string): { apiKey: string; timeout: number; maxRetries: number } {
-  return { apiKey, timeout: 15_000, maxRetries: 1 };
+  return { apiKey, timeout: 15_000, maxRetries: 0 };
 }
 
 export function whisperPrompt(_language: string): string {
@@ -32,16 +33,18 @@ export function transcribeAudio(apiKey: string, audioBuffer: Buffer, language: s
   options: { allowTimeoutRecovery?: boolean; isCancelled?: () => boolean } = {}): Promise<string> {
   // Share the single fallback budget across the whole utterance, even if a key changes.
   let recoveryAvailable = options.allowTimeoutRecovery !== false;
-  return withGroqKey(apiKey, (key) => transcribeAudioWithKey(key, audioBuffer, language, () => {
+  return withGroqKey(apiKey, (key, last) => transcribeAudioWithKey(key, audioBuffer, language, last, () => {
     if (!recoveryAvailable || options.isCancelled?.()) return false;
     recoveryAvailable = false;
     return true;
   }));
 }
 
-async function transcribeAudioWithKey(apiKey: string, audioBuffer: Buffer, language: string, takeTimeoutRecovery: () => boolean): Promise<string> {
+async function transcribeAudioWithKey(apiKey: string, audioBuffer: Buffer, language: string, lastKey: boolean, takeTimeoutRecovery: () => boolean): Promise<string> {
   const groq = new Groq(sttClientOptions(apiKey));
   const file = await toFile(audioBuffer, "utterance.webm");
+  let reconnected = false;
+  let waited = 0; // short waits add up, and the user hears nothing meanwhile
   for (let attempt = 1; ; attempt++) {
     try {
       return await recognize(groq, file, language, "whisper-large-v3");
@@ -50,13 +53,20 @@ async function transcribeAudioWithKey(apiKey: string, audioBuffer: Buffer, langu
         const recovery = new Groq({ apiKey, timeout: RECOVERY_TIMEOUT_MS, maxRetries: 0 });
         return recognize(recovery, file, language, "whisper-large-v3-turbo");
       }
+      if (isTransientGroqError(err) && !reconnected) {
+        reconnected = true;
+        continue;
+      }
       const rateLimited = isGroqRateLimit(err);
+      if (rateLimited && !lastKey) throw err; // another key can answer now
       const retryAfter = rateLimited ? getRetryAfterSeconds(err) : null;
       const isLongWait = retryAfter !== null && retryAfter > MAX_SHORT_RATE_LIMIT_WAIT_SECONDS;
+      const wait = Math.max(RATE_LIMIT_RETRY_DELAY_MS, (retryAfter ?? 0) * 1000);
 
-      if (isLongWait || attempt >= MAX_STT_RETRIES || !rateLimited) throw err;
+      if (isLongWait || (rateLimited && waited + wait > MAX_TOTAL_WAIT_MS) || attempt >= MAX_STT_RETRIES || !rateLimited) throw err;
       console.error(`[stt] retrying after rate limit (attempt ${attempt})`, err);
-      await sleep(RATE_LIMIT_RETRY_DELAY_MS);
+      waited += wait;
+      await sleep(wait);
     }
   }
 }

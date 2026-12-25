@@ -648,3 +648,52 @@ describe("opening a browser page never lets the model report what is on it", () 
     expect(deps.sent).toContainEqual({ type: "assistant_text", text: "Searched and opened Spotify." });
   });
 });
+
+describe("misheard words and long turns", () => {
+  const user = (content: string, capabilities = ["pc_agent", "open_url"]) => makeDeps({ capabilities, history: [{ role: "system", content: "s" }, { role: "user", content }] });
+  const made = llmToolCalls([{ id: "1", name: "open_url", args: { url: "http://localhost:8888/blue-kettle-prize" } }]);
+
+  it("does not open an address made from the user's words, and looks on the site instead", async () => {
+    const deps = user("Open localhost 8888, blue kettle prize.");
+    vi.mocked(runLlmStep).mockResolvedValueOnce(made).mockResolvedValueOnce(llmToolCalls([{ id: "2", name: "pc_task", args: { goal: "g" } }])).mockResolvedValueOnce(llmText("1499 rupees."));
+    await runToolLoop(deps);
+    expect(deps.dispatchToolCall).not.toHaveBeenCalled();
+    expect(deps.handleServerTool).toHaveBeenCalledOnce();
+    expect(deps.sent.at(-1)).toMatchObject({ text: "1499 rupees." });
+  });
+
+  it("without the PC agent it opens the front page", async () => {
+    const deps = user("Open localhost 8888, blue kettle prize.", ["open_url"]);
+    vi.mocked(runLlmStep).mockResolvedValueOnce(made).mockResolvedValueOnce(llmText("Open."));
+    await runToolLoop(deps);
+    expect(deps.dispatchToolCall).toHaveBeenCalledWith("1", "open_url", expect.objectContaining({ url: "http://localhost:8888/" }));
+  });
+
+  it("starts no second PC task once the user has waited long", async () => {
+    const deps = user("What is the weather in Tokyo?");
+    const now = vi.spyOn(Date, "now");
+    const real = 1_000_000;
+    now.mockReturnValue(real);
+    vi.mocked(deps.handleServerTool).mockImplementation(async () => { now.mockReturnValue(real + 28_000); return { ok: true, message: "Nothing found" }; });
+    const task = (id: string) => llmToolCalls([{ id, name: "pc_task", args: { goal: "g" } }]);
+    vi.mocked(runLlmStep).mockResolvedValueOnce(task("1")).mockResolvedValueOnce(task("2")).mockResolvedValueOnce(llmText("I couldn't find it."));
+    await runToolLoop(deps);
+    now.mockRestore();
+    expect(deps.handleServerTool).toHaveBeenCalledOnce();
+    expect(deps.sent.at(-1)).toMatchObject({ text: "I couldn't find it." });
+  });
+
+  it("adds the task that was not started to a fixed reminder summary", async () => {
+    const deps = user("Remind me at 5 and at 6, check the weather and find the kettle price.", ["pc_agent", "set_reminder"]);
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const reminder = { ok: true, message: "Reminder set", data: { reminderVerified: true, reminderId: "r", text: "tea", dueAt: "2027-01-01T05:00:00.000Z" } };
+    vi.mocked(deps.dispatchToolCall).mockResolvedValue(reminder);
+    vi.mocked(deps.handleServerTool).mockImplementation(async () => { now.mockReturnValue(1_028_000); return { ok: true, message: "Sunny" }; });
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([{ id: "1", name: "set_reminder", args: { text: "tea" } }, { id: "2", name: "set_reminder", args: { text: "tea" } }, { id: "3", name: "pc_task", args: { goal: "w" } }]))
+      .mockResolvedValueOnce(llmToolCalls([{ id: "4", name: "pc_task", args: { goal: "k" } }])).mockResolvedValueOnce(llmText("All done."));
+    await runToolLoop(deps);
+    now.mockRestore();
+    expect(deps.handleServerTool).toHaveBeenCalledOnce();
+    expect(JSON.stringify(deps.sent.at(-1))).toContain(getMessages("en").taskSkipped);
+  });
+});

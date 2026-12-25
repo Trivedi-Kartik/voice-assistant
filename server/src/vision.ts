@@ -21,11 +21,12 @@ const DESCRIBE_PROMPT =
 // single best-effort description call, not the core tool-calling loop, and
 // the caller (vision/routes.ts) already has its own error handling.
 export function describeImage(apiKey: string, imageDataUri: string): Promise<string> {
-  return withGroqKey(apiKey, (key) => describeImageWithKey(key, imageDataUri));
+  return withGroqKey(apiKey, (key, last) => describeImageWithKey(key, last, imageDataUri));
 }
 
-async function describeImageWithKey(apiKey: string, imageDataUri: string): Promise<string> {
-  const groq = new Groq({ apiKey });
+async function describeImageWithKey(apiKey: string, lastKey: boolean, imageDataUri: string): Promise<string> {
+  // With another key free, a limit switches key at once instead of waiting inside the library.
+  const groq = new Groq({ apiKey, maxRetries: lastKey ? 1 : 0, timeout: 30_000 });
   const completion = await groq.chat.completions.create({
     model: VISION_MODEL,
     messages: [
@@ -78,10 +79,10 @@ export function parseLocation(raw: string): ScreenLocation | null {
 const MAX_LOCATE_WAIT_S = 15;
 
 export function locateOnScreen(apiKey: string, imageDataUri: string, target: string): Promise<ScreenLocation | null> {
-  return withGroqKey(apiKey, (key) => locateOnScreenWithKey(key, imageDataUri, target));
+  return withGroqKey(apiKey, (key, last) => locateOnScreenWithKey(key, last, imageDataUri, target));
 }
 
-async function locateOnScreenWithKey(apiKey: string, imageDataUri: string, target: string): Promise<ScreenLocation | null> {
+async function locateOnScreenWithKey(apiKey: string, lastKey: boolean, imageDataUri: string, target: string): Promise<ScreenLocation | null> {
   const groq = new Groq({ apiKey, maxRetries: 0, timeout: 30_000 });
   const run = () =>
     groq.chat.completions.create({
@@ -94,7 +95,7 @@ async function locateOnScreenWithKey(apiKey: string, imageDataUri: string, targe
     completion = await run();
   } catch (err) {
     const wait = isGroqRateLimit(err) ? getRetryAfterSeconds(err) : null;
-    if (wait === null || wait > MAX_LOCATE_WAIT_S) throw err;
+    if (!lastKey || wait === null || wait > MAX_LOCATE_WAIT_S) throw err;
     await sleep((wait + 0.5) * 1000);
     completion = await run();
   }

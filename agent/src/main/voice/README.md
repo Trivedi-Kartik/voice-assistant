@@ -4,14 +4,14 @@
 
 ## Files
 
-`NeuralVoice.status(language)` reports preparing, ready, unsupported or unavailable. Worker initialization errors have no request ID. Treat them as setup failures. Worker exit clears readiness immediately and triggers at most three restarts.
+`NeuralVoice.status(language)` reports preparing, ready, unsupported or unavailable. Worker initialization errors have no request ID. Treat them as setup failures. Worker exit clears readiness immediately and triggers at most three restarts in a row; a spoken sentence resets the count.
 
 | File | Responsibility |
 |---|---|
-| `neuralVoice.ts` | `neuralVoice` singleton: `start()` (download model in background, then spawn worker), `synthesize(text, language)` -> base64 WAV or `null`; language -> espeak code + Kokoro speaker id table; restarts the worker up to 3 times; 20 s per-request timeout; text capped at 1000 chars. |
+| `neuralVoice.ts` | `neuralVoice` singleton: `start()` (download model in background, then spawn worker), `synthesize(text, language)` -> base64 WAV or `null`; language -> espeak code + Kokoro speaker id table; restarts the worker up to 3 times in a row; tries a sentence again after a crash or engine error; 40 s per-request limit, after which the worker is restarted so it cannot block later sentences; retries a failed download after 1, 5, 15 and then every 30 minutes; text capped at 1000 chars. |
 | `voiceModel.ts` | `ensureModel()` / `isModelInstalled()` / `modelPaths()`: resumable, hash-pinned (sha256 + byte size) download of `kokoro-multi-lang-v1_0` from the sherpa-onnx GitHub release into `userData/voices/`, extracted with `tar`; `.complete` marker. |
 | `stopKeyword.ts` | Validates local PCM, binds frames to one recognition session and sample rate, and configures the English Sherpa keyword spotter. |
-| `stopKeywordModel.ts`, `stopKeywordWorker.ts` | Install the hash-pinned English keyword model, run native recognition in an Electron utility process, and manage one active reply and one in-flight frame. |
+| `stopKeywordModel.ts`, `stopKeywordWorker.ts` | Install the hash-pinned English keyword model, run native recognition in an Electron utility process, and manage one active reply and one in-flight frame. A failed download or a stopped worker is tried again with the same pauses. |
 | `neuralVoiceWorker.ts` | Utility-process worker: loads `OfflineTts` for one language at a time (`init` / `synth` messages), returns WAV. |
 
 ## How it fits

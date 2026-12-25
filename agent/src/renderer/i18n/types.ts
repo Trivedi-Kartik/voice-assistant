@@ -59,6 +59,8 @@ export interface Dictionary {
     checkDetails: string;
     tooManyAttempts: string;
     genericError: string;
+    connecting: string;
+    unreachable: string;
     pleaseWait: string;
     needAccount: string;
     alreadyHaveAccount: string;

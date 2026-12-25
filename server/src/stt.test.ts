@@ -10,6 +10,8 @@ vi.mock("groq-sdk", async (importOriginal) => {
     default: class {
       static RateLimitError = real.RateLimitError;
       static APIError = real.APIError;
+      static APIConnectionError = real.APIConnectionError;
+      static InternalServerError = real.InternalServerError;
       audio = { transcriptions: { create: speechProvider.create } };
       constructor(options: unknown) { speechProvider.client(options); }
     },
@@ -90,7 +92,7 @@ describe("sttClientOptions (network timeout and retry)", () => {
   it("gives up on a stalled call within 20 seconds and retries at least once", () => {
     const o = sttClientOptions("key");
     expect(o.timeout).toBeLessThanOrEqual(20_000);
-    expect(o.maxRetries).toBeGreaterThanOrEqual(1);
+    expect(o.maxRetries).toBe(0); // retried by our own loop: see groqRetry.test.ts
     expect(o.apiKey).toBe("key");
   });
 });
@@ -122,7 +124,8 @@ describe("ordinary transcription timeout recovery", () => {
   it("keeps approval audio on the original transcription path", async () => {
     speechProvider.create.mockRejectedValue(new APIConnectionTimeoutError());
     await expect(transcribeAudio("fixture", Buffer.from("audio"), "en", { allowTimeoutRecovery: false })).rejects.toBeInstanceOf(APIConnectionTimeoutError);
-    expect(speechProvider.create).toHaveBeenCalledTimes(1);
+    // One retry (it used to be hidden inside the SDK), never on the smaller model.
+    expect(speechProvider.create.mock.calls.map(([request]) => request.model)).toEqual(["whisper-large-v3", "whisper-large-v3"]);
   });
 
   it("never retries malformed audio through the timeout fallback", async () => {
