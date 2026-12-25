@@ -1,3 +1,25 @@
+## 2026-12-25 — Steadier voice, Groq limits, misheard addresses, telling what was done
+
+**Checks.** `npm run verify`: server 896 passed; agent 252 passed, 0 failed, 2 skipped. `server/src/groqRetry.test.ts` runs the real Groq library against a local server.
+
+**Rules broken on purpose, each caught by a test:** key rests for an hour, library waits by itself, no immediate key switch, made-up address allowed, second long task allowed, result not told after a Groq failure, failed work told as done, failed approved step told as done. Later changes to the last rule were not mutated again.
+
+**Voice in the real app** (`KOKORO_DIR=<voice folder> E2E_OUT=<dir> node agent/eval/voice-soak.js`, vite on 5173): 30 of 30 replies became speech with the helper killed twice in the middle of a sentence; slowest other reply 12.7 s with the PC kept busy for part of the run. Run before the last change to the per-sentence timer. An earlier run was cut short when the window was closed by hand.
+
+**Real app, real Groq** (`agent/eval/e2e-voice-local-groq.sh browsing`), in order, fixed in between:
+
+| Version | Result |
+|---|---|
+| 8ec7573 | Round 1: all passed except daily (opened the site, gave no price). Round 2 stopped by hand: first_timer's weather task was dropped when every key was busy for 10 s |
+| 93e0084 | daily: price right; one order placed after the yes, but the user saw only "usage limit reached". Stopped |
+| 00680fb | daily: all passed, including a reply after the yes. Other personas not run yet |
+
+**Limits measured:** `openai/gpt-oss-120b` on these keys allows 100 requests a day and 8,000 tokens a minute per key; a request comes back about every 14 minutes.
+
+**Reviews.** The tool-safety reviewer found two blockers and then one more in "tell what was done"; all fixed. The last fix was a wording change, one condition and small additions, not reviewed again.
+
+**Not tested.** The two full rounds on one version, the owner's own Chrome, a physical microphone and speakers, Windows, a real sleeping server with the new sign-in wait, spoken Stop after a retried download.
+
 ## 2026-12-24 — Karvix in the user's own browser, and only the downloaded voice
 
 **Checks.** `npm run verify` in both packages: server 833 passed; agent 242 passed, 0 failed, 2 skipped. The extension tests use real Chromium, the real extension, the real helper process and a real socket.
