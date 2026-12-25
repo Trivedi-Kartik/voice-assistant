@@ -12,6 +12,8 @@ import { buildAgentSystemPrompt, type Planner } from "./planner.js";
 import type { ActionResult, AgentAction, AgentDevice, AgentOutcome, AgentStatus, Observation } from "./types.js";
 
 // Actions that send something to (or navigate toward) the outside world.
+// A yes to one of these only lets Karvix look at something.
+const ONLY_LOOKS = new Set(["web_open", "web_read", "web_observe", "web_scroll", "open_url", "observe", "screen_look", "clipboard_read"]);
 const FIRST_QUESTIONS = new Set(["site", "front_tab", "own_window"]);
 const OUTBOUND_ACTIONS = new Set(["web_open", "open_url", "web_fill", "web_press", "web_click"]);
 
@@ -115,6 +117,7 @@ export class AgentRunner {
   private cancelled = false;
   private pending?: Pending;
   private sawPage = false;
+  private mayHaveDone = false; // a step the user said yes to was sent to the device, whatever came back
   private busySeconds = 0; // waited for Groq in this task
   private answeredTarget?: string;
   private answeredKind?: string; // what the last device question was about
@@ -210,6 +213,11 @@ export class AgentRunner {
   private verifiedWrites: string[] = []; // V4c-1: paths whose write the device verified byte for byte
 
   private end(outcome: AgentOutcome): AgentOutcome {
+    // Real bug: after an approved order, a failure sounded like nothing had happened. With a code, the session speaks this
+    // itself, so it does not depend on the model being available.
+    if (outcome.kind === "failed" && this.mayHaveDone && (!outcome.code || outcome.code === "browser_closed")) {
+      outcome = { ...outcome, code: outcome.code ?? "approved_then_lost", reason: `${getMessages(this.opts.language).approvedThenLost} ${outcome.reason}`.trim() };
+    }
     if (outcome.kind === "done" && (this.verifiedWrites.length > 0 || this.alreadyWrites.length > 0)) {
       outcome = { ...outcome, ...(this.verifiedWrites.length > 0 && { verifiedWrites: [...this.verifiedWrites] }), ...(this.alreadyWrites.length > 0 && { alreadyWrites: [...this.alreadyWrites] }) };
     }
@@ -263,6 +271,7 @@ export class AgentRunner {
         }
         console.error("[agent] planner failed", err instanceof Error ? err.message : err);
         // A provider problem the user can act on (bad key, unknown model, no credit…) is spoken as such.
+        if (this.mayHaveDone) return this.end({ kind: "failed", reason: "" }); // end() says what matters: check first
         const friendly = (err as { userMessage?: unknown })?.userMessage;
         return this.end({ kind: "failed", reason: typeof friendly === "string" ? friendly : "I couldn't work out the next step right now. Please try again." });
       }
@@ -386,6 +395,8 @@ export class AgentRunner {
       if (front) action = { ...action, args: { ...action.args, url: front } };
     }
     this.opts.onStatus?.({ state: "step", text: describe(action) });
+    const before = this.mayHaveDone;
+    if (action.confirmed && !ONLY_LOOKS.has(action.name)) this.mayHaveDone = true;
     let result: ActionResult;
     try {
       result = await this.opts.device.act(action.name === "file_write" && this.opts.writePreview ? { ...action, writePreview: true } : { ...action, args: withTabWords(action.name, action.args, this.opts.said ?? "") });
@@ -396,6 +407,7 @@ export class AgentRunner {
       return this.end({ kind: "failed", reason: "I lost the computer's reply. Check whether the action took effect before trying again." });
     }
     if (this.cancelled) return this.end({ kind: "cancelled" });
+    if (result.needsConfirmation) this.mayHaveDone = before; // asked again instead of acting
     if (result.ok && (action.name.startsWith("web_") || action.name === "observe")) this.sawPage = true;
 
     if (action.name.startsWith("web_") && !result.ok &&

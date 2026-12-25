@@ -54,7 +54,7 @@ export interface AgentDevice {
 
 export type AgentOutcome =
   | { kind: "done"; summary: string; verifiedWrites?: string[]; alreadyWrites?: string[] }
-  | { kind: "failed"; reason: string; code?: "unverified_write" | "file_case_conflict" | "browser_closed" | "append_mode_rejected" }
+  | { kind: "failed"; reason: string; code?: "unverified_write" | "approved_then_lost" | "file_case_conflict" | "browser_closed" | "append_mode_rejected" }
   | { kind: "ask"; question: string }
   | { kind: "confirm"; prompt: string; stored?: string }
   | { kind: "cancelled" };

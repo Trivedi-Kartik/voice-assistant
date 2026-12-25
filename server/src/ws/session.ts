@@ -598,7 +598,8 @@ export class Session {
         this.history.push({ role: "tool", tool_call_id: callId, content: JSON.stringify(result) });
         recordTaskStep("server_tool", "pc_task", result);
         if (outcome?.kind === "failed" && outcome.code) {
-          await this.speakAndEndTurn(result.message);
+          const noReminder = outcome.code === "approved_then_lost" && runner.withReminder ? ` ${messages.appendReminderNotSet}` : "";
+          await this.speakAndEndTurn(`${result.message}${noReminder}`);
           if (taskId) void completeTask(taskId, "failed").catch(err => console.error("[session] completeTask failed", err));
           this.currentTaskId = undefined;
           await this.finishTurnEarly();

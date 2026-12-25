@@ -697,3 +697,58 @@ describe("misheard words and long turns", () => {
     expect(JSON.stringify(deps.sent.at(-1))).toContain(getMessages("en").taskSkipped);
   });
 });
+
+describe("the model fails after something was done", () => {
+  const after = (name: string, result: ToolResult, language = "en") => makeDeps({ language, history: [{ role: "system", content: "s" }, { role: "user", content: "Yes." },
+    { role: "assistant", content: "", tool_calls: [{ id: "x", type: "function", function: { name, arguments: "{}" } }] }, { role: "tool", tool_call_id: "x", content: JSON.stringify(result) }] });
+  beforeEach(() => { vi.mocked(runLlmStep).mockRejectedValue(new Error("429")); });
+
+  it("tells the result of an approved task, so it is not asked for twice", async () => {
+    const deps = after("pc_task", { ok: true, message: "The order was sent." });
+    expect(await runToolLoop(deps)).toEqual({ outcome: "completed" });
+    expect(deps.speakAndEndTurn).toHaveBeenCalledExactlyOnceWith("The order was sent.");
+  });
+  it("says another tool's work was done, in the user's language", async () => {
+    const deps = after("set_reminder", { ok: true, message: "Reminder set" }, "es");
+    await runToolLoop(deps);
+    expect(deps.speakAndEndTurn).toHaveBeenCalledExactlyOnceWith(getMessages("es").replyLost);
+  });
+  it("uses a declined screen task's own words, never 'I did that'", async () => {
+    const deps = after("computer_use_task", { ok: true, message: "Stopped — that step wasn't confirmed." });
+    await runToolLoop(deps);
+    expect(deps.speakAndEndTurn).toHaveBeenCalledExactlyOnceWith("Stopped — that step wasn't confirmed.");
+  });
+  it("mentions other finished work next to a task's result", async () => {
+    const deps = after("pc_task", { ok: true, message: "It costs 1499 rupees." });
+    deps.history.push({ role: "assistant", content: "", tool_calls: [{ id: "y", type: "function", function: { name: "set_reminder", arguments: "{}" } }] }, { role: "tool", tool_call_id: "y", content: JSON.stringify({ ok: true, message: "set" }) });
+    await runToolLoop(deps);
+    expect(deps.speakAndEndTurn).toHaveBeenCalledExactlyOnceWith(`It costs 1499 rupees. ${getMessages("en").replyLost}`);
+  });
+  it("never speaks the placeholder of a task that waits for an answer", async () => {
+    await expect(runToolLoop(after("pc_task", { ok: true, message: "Paused", data: { speakAndPause: "Sure?" } }))).rejects.toThrow("429");
+  });
+  it("claims nothing when the tool failed or nothing ran", async () => {
+    const failed = after("pc_task", { ok: false, message: "no" });
+    await expect(runToolLoop(failed)).rejects.toThrow("429");
+    await expect(runToolLoop(makeDeps({ history: [{ role: "system", content: "s" }, { role: "user", content: "Hello" }] }))).rejects.toThrow("429");
+    expect(failed.speakAndEndTurn).not.toHaveBeenCalled();
+  });
+  it("does not report work from an earlier request", async () => {
+    const deps = after("pc_task", { ok: true, message: "Old result." });
+    deps.history.push({ role: "assistant", content: "Old result." }, { role: "user", content: "And now something else" });
+    await expect(runToolLoop(deps)).rejects.toThrow("429");
+  });
+  it("says a page was opened, not that the request was done", async () => {
+    const deps = makeDeps({ capabilities: ["web_search"], history: [{ role: "system", content: "s" }, { role: "user", content: "Find the kettle price" }] });
+    vi.mocked(runLlmStep).mockReset();
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmToolCalls([{ id: "1", name: "web_search", args: { query: "kettle price" } }])).mockRejectedValueOnce(new Error("429"));
+    await runToolLoop(deps);
+    expect(deps.speakAndEndTurn).toHaveBeenCalledExactlyOnceWith(getMessages("en").openedInBrowser);
+  });
+  it("says only a part is done when the page opened but the task on it failed", async () => {
+    const deps = after("open_url", { ok: true, message: "opened" });
+    deps.history.push({ role: "assistant", content: "", tool_calls: [{ id: "y", type: "function", function: { name: "pc_task", arguments: "{}" } }] }, { role: "tool", tool_call_id: "y", content: JSON.stringify({ ok: false, message: "not ordered" }) });
+    await runToolLoop(deps);
+    expect(vi.mocked(deps.speakAndEndTurn).mock.calls[0][0]).toMatch(/^Some of that is done/);
+  });
+});

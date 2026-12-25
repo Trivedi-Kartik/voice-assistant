@@ -8,6 +8,7 @@ source of truth for "what actually exists right now" vs. the Roadmap's "what's n
 
 - **Voice:** a sentence interrupted by a crash is spoken after the restart; a stuck sentence no longer blocks the next ones; a slow computer gets 40 s instead of 20 s per sentence; a failed voice download is tried again without restarting the app; crashes long apart no longer add up to a silent app.
 - **Groq limits:** a limited shared key is left at once for another one and rests only as long as Groq says (it was one hour). The Groq library no longer waits silently for up to a minute. When every key is limited, the shortest wait is used or reported.
+- When Groq fails after something was already done, Karvix tells what was done. Before, an approved order could be followed by only an error message.
 - A PC task waits out a short Groq limit (up to 30 s at a time, 45 s in all) and says so, instead of being dropped halfway.
 - "Open <site> <product>" is treated as a wish to find the product, not only to open the site.
 - After 25 s in one turn, a second PC task is not started: Karvix answers, and says when something was not done.

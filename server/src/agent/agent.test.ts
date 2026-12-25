@@ -1,5 +1,6 @@
 import Groq from "groq-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getMessages } from "../i18n/messages.js";
 import { AgentRunner, AGENT_LIMITS } from "./runner.js";
 import { classifyAction } from "./safety.js";
 import { toInternalAction, AGENT_ACTION_NAMES } from "./actions.js";
@@ -669,5 +670,46 @@ describe("a task while Groq is busy", () => {
     r.cancel();
     await vi.advanceTimersByTimeAsync(600);
     await expect(done).resolves.toMatchObject({ kind: "cancelled" });
+  });
+});
+
+describe("a task fails after an approved step", () => {
+  const note = getMessages("es").approvedThenLost;
+  const planner = (...steps: (PlannerDecision | Error)[]): Planner => ({ next: vi.fn(async () => { const s = steps.shift(); if (!s) throw new Error("script exhausted"); if (s instanceof Error) throw s; return s; }) });
+  const asks = (kind: NonNullable<ActionResult["needsConfirmation"]>["kind"], then: ActionResult) => (a: AgentAction): ActionResult => (a.confirmed ? then : { ok: false, message: "n", needsConfirmation: { prompt: "Sure?", kind, target: "x" } });
+  const ok = { ok: true, message: "done" };
+  const click = () => act("web_click", { ref: "w1" });
+  async function run(p: Planner, dev: AgentDevice, yeses = 1) {
+    const { r } = runner(p, dev, { language: "es" });
+    let out = await r.start();
+    for (let i = 0; i < yeses; i++) { expect(out.kind).toBe("confirm"); out = await r.resumeWithConfirmation(true); }
+    return out;
+  }
+
+  it.each([["the model is unavailable", new Error("429")], ["the planner gives up", act("fail", { reason: "No pude leer la página." })]])("warns to check first when %s", async (_n, last) => {
+    const out = await run(planner(click(), last), device({ web_click: asks("click", ok) }).dev);
+    expect(out).toMatchObject({ kind: "failed", code: "approved_then_lost", reason: expect.stringContaining(note) });
+  });
+  it("warns when the device's reply to the approved step was lost", async () => {
+    const { dev } = device();
+    vi.mocked(dev.act).mockImplementation(async (a) => { if (a.confirmed) throw new Error("timeout"); return asks("click", ok)(a); });
+    expect(await run(planner(click()), dev)).toMatchObject({ code: "approved_then_lost", reason: expect.stringContaining(note) });
+  });
+  it("says 'may', not 'was done': the approved step itself can have failed", () => {
+    expect(getMessages("en").approvedThenLost).toMatch(/may already/);
+  });
+  it("gives no such warning after a yes that only let Karvix open a page, or without any yes", async () => {
+    const dev = device({ web_open: asks("site", ok) }).dev;
+    expect(await run(planner(act("web_open", { url: "https://a.com" }), new Error("429")), dev)).not.toHaveProperty("code");
+    expect(await run(planner(new Error("429")), dev, 0)).not.toHaveProperty("code");
+  });
+  it.each(["web_observe", "clipboard_read"])("gives no such warning after a yes to only reading (%s)", async (name) => {
+    expect(await run(planner(act(name), new Error("429")), device({ [name]: asks("front_tab", ok) }).dev)).not.toHaveProperty("code");
+  });
+  it("gives no such warning when the approved step was only asked about again and then declined", async () => {
+    const { r } = runner(planner(click(), new Error("429")), device({ web_click: (a) => asks(a.confirmed ? "click" : "site", { ok: false, message: "n", needsConfirmation: { prompt: "Buy?", kind: "click", target: "Buy" } })(a) }).dev);
+    await r.start();
+    expect((await r.resumeWithConfirmation(true)).kind).toBe("confirm");
+    expect(await r.resumeWithConfirmation(false)).not.toHaveProperty("code");
   });
 });

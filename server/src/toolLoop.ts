@@ -111,6 +111,26 @@ export interface ToolLoopResult {
   pendingConfirmation?: { name: string; args: unknown };
 }
 
+// What tools already did for the user's last message, in words that need no model. A PC task words its own result in the
+// user's language; other tools do not. Undefined when nothing was done.
+function doneThisTurn(history: ChatMessage[], generic: string): string | undefined {
+  const turn = history.slice(history.map((m) => m.role).lastIndexOf("user") + 1);
+  // A screen task reports ok even when it was declined or gave up, so only its own words may be used.
+  const tasks = new Set(turn.flatMap((m) => m.tool_calls ?? []).filter((c) => ["pc_task", "computer_use_task"].includes(c.function.name)).map((c) => c.id));
+  const said: string[] = [];
+  let other = false;
+  for (const m of turn) {
+    if (m.role !== "tool") continue;
+    let result: Partial<ToolResult> | undefined;
+    try { result = JSON.parse(m.content) as Partial<ToolResult>; } catch { continue; }
+    if (result?.ok !== true || (result.data as { speakAndPause?: unknown } | undefined)?.speakAndPause) continue;
+    if (tasks.has(m.tool_call_id ?? "") && typeof result.message === "string" && result.message.trim()) said.push(result.message);
+    else other = true;
+  }
+  if (other) said.push(generic);
+  return said.join(" ") || undefined;
+}
+
 // After this long in silence, a second PC task in the same turn is not started.
 const LONG_TURN_MS = 25_000;
 
@@ -205,6 +225,16 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
       const endLlm = deps.stage?.("llm");
       try {
         ({ assistantMessage, toolCalls } = await runLlmStep(deps.apiKey, deps.history, tools));
+      } catch (err) {
+        // Real bug: an order was placed after a yes, then only "usage limit reached" was shown, which invites a second order.
+        if (deps.isCancelled()) return { outcome: "cancelled" };
+        let done = summarizeOutcomes(outcomeSteps, deps.language) ??
+          (openedOnly ? (readable ? messages.openedCanRead : messages.openedInBrowser) : undefined) ?? doneThisTurn(deps.history, messages.replyLost);
+        if (done && skippedTask) done += ` ${messages.taskSkipped}`;
+        if (!done) throw err;
+        console.error("[toolLoop] no wording from the model, telling the result itself", err instanceof Error ? err.message : err);
+        await deps.speakAndEndTurn(sanitizeAssistantText(done, deps.language));
+        return { outcome: "completed" };
       } finally {
         endLlm?.();
       }
