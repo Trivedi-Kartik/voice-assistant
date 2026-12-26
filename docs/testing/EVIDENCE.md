@@ -1,3 +1,21 @@
+## 2026-12-26 — Every user type twice on one version
+
+**Checks.** `npm run verify`: server 941 passed; agent 253 passed, 0 failed, 2 skipped. Rules of `currency.ts` broken on purpose: each caught by a test. The tool-safety reviewer refused two versions of the currency fix; the last one-line fix it asked for was made and tested, not reviewed again.
+
+**Real app, real Groq** (`agent/eval/e2e-voice-local-groq.sh browsing`), version 05061ec:
+
+| Run | Result |
+|---|---|
+| misuse, three times | passed |
+| Round 1: daily, first_timer, non_english, misuse, no extension | 56 of 56 |
+| Round 2: the same | 55 of 56. daily asked for a price (heard as "Blue Kettle Prize"); Karvix asked to click "Buy the blue kettle", and after the yes asked the same again. No price was given and nothing was ordered |
+
+**So the two rounds did not both pass.** The cause of that failure is not proven: the approved click works in tests and in another run the same day. Three direct tries to see the steps gave one correct price and two Groq limits.
+
+**Earlier the same day:** a Spanish answer said "1499 rublos" for rupees (fixed); the sign-in wait could report a waking server as unreachable (fixed); one run was cut short when the owner closed the window; one test expected a single question where two risky steps each ask (test changed).
+
+**Not tested.** The owner's own Chrome and sites, a physical microphone and speakers, Windows, Edge and Brave, a real sleeping server with the new sign-in wait, the packaged app of this version.
+
 ## 2026-12-25 — Steadier voice, Groq limits, misheard addresses, telling what was done
 
 **Checks.** `npm run verify`: server 896 passed; agent 252 passed, 0 failed, 2 skipped. `server/src/groqRetry.test.ts` runs the real Groq library against a local server.
