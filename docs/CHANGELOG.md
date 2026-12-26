@@ -4,6 +4,11 @@ All notable changes to this project are logged here, most recent first.
 This file is updated every time we add or change something — treat it as the
 source of truth for "what actually exists right now" vs. the Roadmap's "what's next."
 
+## 2026-12-26 — Large windows
+
+- In a window at least 900 wide and 571 high, the sign-in, first-start and home screens show the picture as a full panel beside the content. Before, it was a strip that ended in mid-air above an empty half screen. Settings cards stand in two columns, and Help and Activity are wider. The small window is unchanged.
+- `agent/eval/screens.js` photographs every screen at any window size, language and theme with stand-in data, and reports anything outside the window.
+
 ## 2026-12-26 — A price keeps its currency
 
 - An answer that repeats a number from a page or a tool with another currency ("1499 rublos" for "1499 rupees") gets the page's own currency back (`server/src/agent/currency.ts`). Converted prices and a currency the user asked for are left alone. It acts only with one currency in the source and one in the answer, and never on a question.

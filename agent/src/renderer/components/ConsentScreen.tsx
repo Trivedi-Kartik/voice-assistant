@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Landscape } from "./Landscape";
 import { KarvixMark } from "./KarvixMark";
 import { useDictionary } from "../i18n";
 
@@ -33,6 +34,7 @@ export function ConsentScreen({ onAccept }: { onAccept: () => void }) {
 
   return (
     <div className="consent-screen">
+      <Landscape />
       <div className="glass">
         <div className="brand"><KarvixMark />Karvix</div>
         <h1>{t.consent.heading}</h1>

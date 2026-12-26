@@ -31,6 +31,7 @@
 
 ## Invariants & gotchas
 
+- Two layouts: the small window (default 480 x 760) and, from 900 x 571, the large one at the end of `voiceHome.css`. Check both with `node eval/screens.js <folder>`; `test/largeWindow.test.js` guards them.
 - One control, one meaning: pressing hotkey/mic while a PC task or automation panel is up means Stop; in any other non-idle state it means "end the whole session". Refs (`sessionActive`, `sessionGeneration`, `automationActiveRef`) exist because the hotkey callback is registered once and would otherwise read stale state; a late TTS promise from an old session must not resume listening (`sessionGeneration` check).
 - On `reconnecting`/`error` the session is ended, since no server reply can arrive. Errors also end the session.
 - `endSession()` calls `cancelTask()` so the server stops an in-flight tool loop; a reply that arrives after Stop is shown but not spoken (`speechQueue.discard`).
