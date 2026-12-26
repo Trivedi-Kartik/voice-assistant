@@ -149,6 +149,11 @@ export async function portalScreenshot(): Promise<{ ok: true; jpeg: Buffer } | {
   return { ok: true, jpeg: Buffer.from(r.jpeg_b64, "base64") };
 }
 
+export async function requestInputPermission(): Promise<{ ok: boolean; message: string }> {
+  const r = await ensureInteraction();
+  return r.ok ? { ok: true, message: "Keyboard and mouse control is allowed." } : r;
+}
+
 export function stopPortal(): void {
   proc?.kill();
   proc = null;

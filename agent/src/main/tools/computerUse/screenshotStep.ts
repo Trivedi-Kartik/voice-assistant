@@ -1,5 +1,6 @@
 import { desktopCapturer, nativeImage, screen } from "electron";
 import { portalScreenshot } from "../../agent/a11y/portal.js";
+import { isScreenPermissionOn } from "../../agent/pcAgentBetaStore.js";
 
 // Factored out of takeScreenshot.ts (same capture settings) — the automation
 // loop needs a fresh screenshot after every action, not just once. Primary
@@ -37,7 +38,15 @@ async function captureViaPortal(): Promise<ScreenshotCapture> {
 }
 
 export async function captureScreenshotDataUri(): Promise<ScreenshotCapture> {
-  if (isWayland()) return captureViaPortal();
+  // Real bug caught by the device tests. A stale server request could bypass
+  // the switch, and permission can change while the OS picker is open.
+  if (!isScreenPermissionOn()) throw new Error("screen_permission_denied");
+  const capture = await (isWayland() ? captureViaPortal() : captureViaElectron());
+  if (!isScreenPermissionOn()) throw new Error("screen_permission_denied");
+  return capture;
+}
+
+async function captureViaElectron(): Promise<ScreenshotCapture> {
   const display = screen.getPrimaryDisplay();
   const sources = await desktopCapturer.getSources({
     types: ["screen"],

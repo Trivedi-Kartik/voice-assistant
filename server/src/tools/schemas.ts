@@ -68,7 +68,7 @@ export const PC_AGENT_FEATURE = "pc_agent";
 // a spoken confirmation question (see ws/session.ts) instead of a popup.
 // Presence in this map, not a "sensitivity" field, is what makes a tool call
 // pause for confirmation. Derived from TOOL_DEFINITIONS' riskLevel/
-// confirmationPrompt fields — a tool is in here iff riskLevel !== "low".
+// confirmationPrompt fields. A tool is in here iff it has a confirmationPrompt (the check is on the prompt, not on riskLevel).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const CONFIRMATION_PROMPTS: Partial<Record<string, (args: any) => string>> = Object.fromEntries(
   TOOL_DEFINITIONS.filter((t) => t.confirmationPrompt).map((t) => [t.id, t.confirmationPrompt!])

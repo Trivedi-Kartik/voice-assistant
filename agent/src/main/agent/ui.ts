@@ -1,5 +1,5 @@
 import { a11yAvailable, MISSING_A11Y_HINT, runA11y } from "./a11y/provider.js";
-import { isRiskyWebLabel, isSystemPermissionDialog } from "./guards.js";
+import { isRiskyWebLabel, isSecretField, isSystemPermissionDialog, isTerminalWindow, SYSTEM_DIALOG_APP, SYSTEM_DIALOG_TITLE } from "./guards.js";
 
 // Platform-neutral view of "what's on screen" built from the OS accessibility tree, and the operations on
 // it. Elements get short ids (e1, e2…) for the planner; each id maps to the helper's stateless address
@@ -18,6 +18,24 @@ interface Snapshot {
   title: string;
   nodes: (UiNode & { id: string })[];
   truncated: boolean;
+}
+
+interface AccessibleWindow {
+  path: string;
+  app: string;
+  title: string;
+  active: boolean;
+}
+
+function activeFrameRequest(frame: AccessibleWindow) {
+  return {
+    frame_path: frame.path,
+    frame_app: frame.app,
+    frame_title: frame.title,
+    ignored_active_apps: [...PLUMBING_APPS],
+    permission_app: SYSTEM_DIALOG_APP.source,
+    permission_title: SYSTEM_DIALOG_TITLE.source,
+  };
 }
 
 let last: Snapshot | null = null;
@@ -50,6 +68,11 @@ function stableId(n: UiNode): string {
 
 const MAX_LINES = 90;
 const MAX_CHARS = 3500;
+
+// App name and node count of the last snapshot (used to notice a Chrome that exposes nothing).
+export function lastSnapshotInfo(): { app: string; nodes: number } | undefined {
+  return last ? { app: last.app, nodes: last.nodes.length } : undefined;
+}
 
 export function formatSnapshot(s: Snapshot): string {
   const lines = [`Window: ${s.title || "(untitled)"} — ${s.app}`];
@@ -123,11 +146,13 @@ export function resolveElement(ref: string): ResolvedElement {
   return { ok: false, message: `"${key}" matches ${pool.length} elements (${pool.slice(0, 5).map((n) => `${n.id} ${n.role} "${n.name}"`).join("; ")}). Use an id.` };
 }
 
-async function act(node: UiNode, op: string, text?: string): Promise<{ ok: boolean; message: string }> {
-  if (last && isSystemPermissionDialog(last.app, last.title)) {
+async function act(node: UiNode, op: string, text?: string, frame?: AccessibleWindow): Promise<{ ok: boolean; message: string }> {
+  if (!frame && last && isSystemPermissionDialog(last.app, last.title)) {
     return { ok: false, message: "That's a system permission or password dialog — only the user can answer it. Ask them to." };
   }
-  const r = await runA11y({ cmd: "act", path: node.path, role: node.role, name: node.name, op, text });
+  const r = await runA11y({ cmd: "act", path: node.path, role: node.role, name: node.name, op, text,
+    ...(frame ? activeFrameRequest(frame) : {}),
+  });
   if (r.ok) return { ok: true, message: "" };
   return { ok: false, message: String(r.detail ?? "That didn't work.") };
 }
@@ -158,11 +183,15 @@ export async function setElementText(ref: string, text: string): Promise<{ ok: b
 }
 
 // Types into whichever text field currently has keyboard focus (at the caret).
-export async function typeIntoFocused(text: string): Promise<{ ok: boolean; message: string }> {
-  const f = await runA11y({ cmd: "focused_editable" });
-  const el = f.element as { path: string; role: string; name: string } | null | undefined;
-  if (!f.ok || !el) return { ok: false, message: "No text field has focus — click one first, or use set_text with an element." };
-  const r = await act(el as UiNode, "insert_text", text);
+export async function typeIntoFocused(text: string, intended: string): Promise<{ ok: boolean; message: string }> {
+  const target = await keyboardTargetCheck(intended);
+  if (!target.ok) return target;
+  const frame = target.window;
+  const f = await runA11y({ cmd: "focused_editable", ...activeFrameRequest(frame) });
+  const el = f.element as UiNode | null | undefined;
+  if (!f.ok || !el?.path.startsWith(`${frame.path}.`)) return { ok: false, message: "No text field has focus in the intended window — click one first." };
+  if (/password/i.test(el.role) || isSecretField({ label: el.name })) return { ok: false, message: "Please type into that password or payment field yourself." };
+  const r = await act(el, "insert_text", text, frame);
   return r.ok ? { ok: true, message: "Typed the text." } : r;
 }
 
@@ -224,20 +253,25 @@ export async function closeWindowByTitle(title: string): Promise<{ ok: boolean; 
 // a specific control regardless of focus.
 const PLUMBING_APPS = new Set(["gnome-shell", "gjs", "ibus-x11", "ibus-extension-gtk3", "evolution-alarm-notify", "update-notifier", "xdg-desktop-portal-gnome", "xdg-desktop-portal-gtk"]);
 
-export async function keyboardTargetCheck(intended?: string): Promise<{ ok: true } | { ok: false; message: string }> {
+export async function keyboardTargetCheck(intended?: string): Promise<{ ok: true; window: AccessibleWindow } | { ok: false; message: string }> {
   const target = (intended || last?.title || "").trim();
   if (!target) return { ok: false, message: "I haven't looked at the window I'd be typing into — use observe (or name the window) first." };
   const w = await runA11y({ cmd: "windows" });
   if (!w.ok) return { ok: false, message: "I can't see which window has the keyboard, so I won't type blindly. Use click/set_text instead." };
-  const actives = (w.windows as { title: string; app: string; active: boolean }[]).filter((x) => x.active && x.title && !PLUMBING_APPS.has(x.app));
-  if (actives.length !== 1) {
+  const windows = w.windows as AccessibleWindow[];
+  if (windows.some((x) => x.active && isSystemPermissionDialog(x.app, x.title))) {
+    return { ok: false, message: "A system permission or password dialog is in front. Only the user can answer it." };
+  }
+  const actives = windows.filter((x) => x.active && !PLUMBING_APPS.has(x.app));
+  if (actives.length !== 1 || !actives[0].title || !actives[0].path) {
     return { ok: false, message: `I can't tell which window has the keyboard (${actives.map((x) => `"${x.title}"`).join(", ") || "none"}), so I won't type blindly. Use click/set_text on the element instead.` };
   }
-  const t = target.toLowerCase();
-  if (!actives[0].title.toLowerCase().includes(t) && !t.includes(actives[0].title.toLowerCase())) {
+  const active = actives[0];
+  if (isTerminalWindow(active.app, active.title)) return { ok: false, message: "A terminal is in front. I won't type into it." };
+  if (!active.title.toLowerCase().includes(target.toLowerCase())) {
     return { ok: false, message: `The keyboard is in "${actives[0].title}", not "${target}" — I won't type into a window the user may be using. Bring the right window to the front, or use click/set_text.` };
   }
-  return { ok: true };
+  return { ok: true, window: active };
 }
 
 export async function listWindows(): Promise<{ title: string; app: string; active: boolean }[]> {

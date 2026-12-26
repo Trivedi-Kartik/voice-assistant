@@ -31,7 +31,7 @@ export class AutomationRunner {
   private cancelled = false;
   // Set when the task is ended by something other than the user saying stop (the device went
   // away or stopped responding) — only changes the spoken summary.
-  private abortReason?: "disconnected" | "unresponsive";
+  private abortReason?: "disconnected" | "unresponsive" | "cancelled";
   private waitObservation?: (screenshot: string) => void;
   private waitActionResult?: (result: { ok: boolean; message: string }) => void;
 
@@ -60,12 +60,12 @@ export class AutomationRunner {
 
   handleCancel(taskId: string): void {
     if (taskId !== this.id) return;
-    this.cancelled = true;
+    this.abort("cancelled");
   }
 
   // Ends the task from the server side (device disconnected) and releases whatever the loop is
   // currently waiting on, so the awaiting runTurn() can finish and free the user's turn lock.
-  abort(reason: "disconnected" | "unresponsive" = "disconnected"): void {
+  abort(reason: "disconnected" | "unresponsive" | "cancelled" = "disconnected"): void {
     this.cancelled = true;
     this.abortReason ??= reason;
     this.waitObservation?.("");
@@ -138,6 +138,7 @@ export class AutomationRunner {
       }
 
       const action = await decideNextAction(this.apiKey, this.goal, screenshot, this.history);
+      if (this.cancelled) return this.stoppedOutcome();
 
       if (action.type === "done") {
         this.send({ type: "automation_stop", taskId: this.id });

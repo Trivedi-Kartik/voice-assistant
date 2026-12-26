@@ -81,8 +81,10 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 const httpServer = http.createServer(app);
 const wsHandle = attachWsServer(httpServer);
 
-httpServer.listen(env.port, () => {
-  console.log(`[server] listening on :${env.port} (HTTP + WS on /ws)`);
+httpServer.listen(env.port, env.bindHost, () => {
+  const address = httpServer.address();
+  const bound = address && typeof address === "object" ? `${address.address}:${address.port}` : address;
+  console.log(`[server] listening on ${bound} (HTTP + WS on /ws)`);
 });
 
 // Render sends SIGTERM on every deploy/spin-down. Without handling it, sockets are cut without a

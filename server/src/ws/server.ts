@@ -84,6 +84,12 @@ export function attachWsServer(httpServer: HttpServer): { close: () => void } {
       ws.close(4401, "device_revoked");
       return;
     }
+    // The ticket names both user and device. A device row owned by someone else must never bind
+    // a session: the session would run as identity.userId on another account's device record.
+    if (device.userId !== identity.userId) {
+      ws.close(4401, "device_owner_mismatch");
+      return;
+    }
     await db.device.update({ where: { id: device.id }, data: { lastSeenAt: new Date() } });
 
     const capabilities = Array.isArray(device.capabilities) ? (device.capabilities as string[]) : [];

@@ -3,15 +3,20 @@
 //   mic format) -> sent over the real WebSocket protocol to a locally running server -> Groq Whisper STT ->
 //   tool loop picks pc_task -> PC agent runner -> agent_request/agent_response handled by the REAL desktop
 //   agent code (agentHost/skills) in a sandbox home -> spoken confirmation answered by voice next turn.
-// Prereqs: server running locally (cd server && PORT=8080 npx tsx src/index.ts), both packages built,
-// Kokoro model present (KOKORO_DIR). Creates one test user (@example.invalid) and deletes it afterwards.
+// Use e2e-voice-local-groq.sh basic with a disposable server and local Kokoro.
 const { app, BrowserWindow } = require("electron");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const WebSocket = require("ws");
 
-const SERVER = process.env.E2E_SERVER || "http://localhost:8080";
+const SERVER = "http://127.0.0.1:18090";
+if (process.env.E2E_DISPOSABLE !== "1" || process.env.E2E_SERVER !== SERVER) {
+  throw new Error("Use the disposable voice test launcher.");
+}
+// E2E_MODE=beta: the client announces pc_agent (Karvix 2 beta on). E2E_MODE=default: what every user gets.
+const MODE = process.env.E2E_MODE || "beta";
+const FEATURES = MODE === "beta" ? ["assistant_audio", "pc_agent"] : ["assistant_audio"];
 const KOKORO_DIR = process.env.KOKORO_DIR;
 const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), "karvix-e2e-"));
 app.setPath("home", path.join(SANDBOX, "home"));
@@ -57,14 +62,19 @@ async function main() {
   const { handleAgentRequest } = require("../dist/main/agent/agentHost.js");
   const events = [];
   let resolveTurn;
+  let sentAt = 0;
   ws.on("message", (raw) => {
     const m = JSON.parse(raw.toString());
-    if (m.type === "auth_ok") ws.send(JSON.stringify({ type: "client_hello", features: ["pc_agent"] }));
+    if (m.type === "auth_ok") ws.send(JSON.stringify({ type: "client_hello", features: FEATURES }));
     if (m.type === "agent_request") handleAgentRequest(m, (resp) => ws.send(JSON.stringify(resp)));
     if (m.type === "transcript") log("heard:", JSON.stringify(m.text));
     if (m.type === "agent_status") log(`agent ${m.state}:`, m.goal || m.text || "");
     if (m.type === "tool_call") log("client tool call:", m.name);
-    if (m.type === "assistant_text" || m.type === "error") { log(`${m.type}:`, m.text || m.message); events.push(m); resolveTurn?.(m); }
+    if (m.type === "assistant_text" || m.type === "error") {
+      const ms = sentAt ? Date.now() - sentAt : -1;
+      log(`${m.type} after ${ms} ms:`, m.text || m.message); events.push(m); resolveTurn?.(m);
+    }
+    if (m.type === "automation_start") log("server asked the desktop for screen automation (computer_use_task)");
   });
   await new Promise((r) => ws.on("open", r));
   await new Promise((r) => setTimeout(r, 2500));
@@ -73,6 +83,7 @@ async function main() {
     log("saying:", JSON.stringify(text));
     const audio = await speakToWebm(text);
     const reply = new Promise((r) => (resolveTurn = r));
+    sentAt = Date.now();
     for (let i = 0; i < audio.length; i += 60_000) ws.send(JSON.stringify({ type: "audio_chunk", data: audio.slice(i, i + 60_000) }));
     ws.send(JSON.stringify({ type: "audio_end" }));
     const m = await Promise.race([reply, new Promise((r) => setTimeout(() => r({ type: "timeout" }), 240_000))]);
@@ -85,40 +96,30 @@ async function main() {
   const results = [];
   const check = (name, ok, detail = "") => { results.push({ name, ok }); log(`${ok ? "PASS" : "FAIL"} ${name} ${detail}`); };
 
-  // Scenario 1: multi-step file task by voice
-  await sayAndWait("Create a file called groceries.txt on my desktop with milk, eggs and bread.");
   const g = path.join(HOME, "Desktop/groceries.txt");
-  const content = fs.existsSync(g) ? fs.readFileSync(g, "utf8").toLowerCase() : "";
-  check("voice -> pc_task creates the file", ["milk", "eggs", "bread"].every((w) => content.includes(w)), JSON.stringify(content.slice(0, 80)));
+  if (MODE === "default") {
+    // Plain voice chat must work for everyone, with no beta switch on.
+    const chat = await sayAndWait("What is two plus two? Answer with just the number.");
+    check("plain voice question gets a spoken answer", /4|four/i.test(chat.text || ""), JSON.stringify(chat.text || chat.message || ""));
+    // Observed only (no pass/fail): what the default path does with a file request.
+    const r = await sayAndWait("Create a file called groceries.txt on my desktop with milk, eggs and bread.");
+    log("observed, default path file request ->", r.type, JSON.stringify((r.text || r.message || "").slice(0, 120)), "file exists:", fs.existsSync(g));
+  } else {
+    // Scenario 1: multi-step file task by voice (beta: pc_task)
+    await sayAndWait("Create a file called groceries.txt on my desktop with milk, eggs and bread.");
+    const content = fs.existsSync(g) ? fs.readFileSync(g, "utf8").toLowerCase() : "";
+    check("voice -> pc_task creates the file", ["milk", "eggs", "bread"].every((w) => content.includes(w)), JSON.stringify(content.slice(0, 80)));
 
-  // Scenario 2: risky step -> spoken confirmation -> answered by voice on the next turn
-  const ask = await sayAndWait("Delete groceries.txt from my desktop.");
-  check("delete asks for confirmation first", /trash|yes to confirm/i.test(ask.text || "") && fs.existsSync(g), JSON.stringify(ask.text || ""));
-  await sayAndWait("Yes.");
-  check("after a spoken yes the file is gone", !fs.existsSync(g));
-
-  log(`RESULT ${results.filter((r) => r.ok).length}/${results.length}`);
-  ws.close();
-  // cleanup the test user (and only it)
-  try {
-    const { createRequire } = require("module");
-    const req = createRequire(path.join(__dirname, "../../server/package.json"));
-    require(req.resolve("dotenv")).config({ path: path.join(__dirname, "../../server/.env") });
-    const { PrismaClient } = req("@prisma/client");
-    const p = new PrismaClient();
-    const u = await p.user.findUnique({ where: { email } });
-    if (u) {
-      const convs = (await p.conversation.findMany({ where: { userId: u.id }, select: { id: true } })).map((c) => c.id);
-      for (const [model, where] of [["message", { conversationId: { in: convs } }], ["taskStep", { task: { userId: u.id } }], ["task", { userId: u.id }], ["toolInvocation", { userId: u.id }], ["memoryFact", { userId: u.id }], ["usageEvent", { userId: u.id }], ["conversation", { userId: u.id }], ["refreshToken", { userId: u.id }], ["device", { userId: u.id }]]) {
-        try { await p[model].deleteMany({ where }); } catch {}
-      }
-      await p.user.delete({ where: { id: u.id } });
-      log("test user removed");
-    }
-    await p.$disconnect();
-  } catch (e) {
-    log("cleanup failed:", e.message);
+    // Scenario 2: risky step -> spoken confirmation -> answered by voice on the next turn
+    const ask = await sayAndWait("Delete groceries.txt from my desktop.");
+    check("delete asks for confirmation first", /trash|yes to confirm/i.test(ask.text || "") && fs.existsSync(g), JSON.stringify(ask.text || ""));
+    await sayAndWait("Yes.");
+    check("after a spoken yes the file is gone", !fs.existsSync(g));
   }
+
+  log(`RESULT ${results.filter((r) => r.ok).length}/${results.length} (${MODE} mode)`);
+  ws.close();
+  // The launcher removes the disposable database. Do not load repository credentials here.
   fs.rmSync(SANDBOX, { recursive: true, force: true });
-  app.quit();
+  app.exit(results.length > 0 && results.every(result => result.ok) ? 0 : 1);
 }

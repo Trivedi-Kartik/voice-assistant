@@ -23,7 +23,7 @@ export type SafetyDecision = { level: "allow" } | { level: "confirm"; prompt: st
 // Words on a button/element that mean "this has real-world consequences". English UI terms; the
 // client's element names come from the OS in the UI language, so other languages are a known gap.
 const RISKY_ELEMENT = /\b(buy|pay|purchase|place order|checkout|check out|order now|send|post|publish|submit|delete|remove|erase|transfer|confirm|sign up|subscribe|uninstall|format)\b/i;
-const SECRET_HINT = /\b(password|passcode|pin|otp|one[- ]time|cvv|cvc|card number|iban|routing|ssn)\b/i;
+export const SECRET_HINT = /\b(password|passcode|pin|otp|one[- ]time|cvv|cvc|card number|iban|routing|ssn)\b/i;
 
 function s(v: unknown): string {
   return typeof v === "string" ? v : "";

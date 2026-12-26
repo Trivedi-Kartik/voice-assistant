@@ -15,10 +15,17 @@ already calls for on every increment.
   stays on screen and in focus.
 - There's also a clickable mic button inside the Karvix window itself — that
   one does need the window visible.
-- Replies are spoken aloud (browser speech synthesis today — a more natural
-  TTS engine is planned, see `ROADMAP.md` Phase 4).
+- The current desktop uses installed Kokoro for speech. German and Thai are text-only with this voice.
+
+## PC beta file changes
+
+Karvix checks the changed text after creating, replacing or appending to a document. If the reply is lost or the check fails, inspect the document before repeating your request. The change may already be present. If another editor replaces the file while you are approving an overwrite, Karvix stops. [Local test results](testing/EVIDENCE.md#2026-12-20--verified-pc-file-writes)
 
 ## Things it can do (tools)
+
+### English shortcuts
+
+Try “Open Chrome”, “Launch Firefox”, “Open Calculator” or “Open VS Code”. Windows devices with media controls also accept “Volume up” and “Turn the volume down”. For a reminder, say “Remind me in one minute to check the notes” or “Remind me in 2 hours to call Sam”. Use a number or “one” and a delay of up to seven days. These commands skip the reasoning model when matched. Speech transcription still requires a connection. Other phrasings and languages follow the existing assistant flow.
 
 | Say something like... | What happens |
 |---|---|

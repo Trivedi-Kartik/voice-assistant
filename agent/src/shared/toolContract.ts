@@ -1,6 +1,6 @@
 // Single source of truth for tool name strings. Both the client's tool registry
 // (agent/src/main/tools/index.ts) and the server's tool schemas
-// (server/src/tools/schemas.ts) must match this list exactly — a one-line test on
+// (server/src/tools/toolNames.ts; schemas.ts derives from toolDefinitions.ts) must match this list exactly — a one-line test on
 // each side asserts that, as cheap insurance against silent drift.
 
 export const TOOL_NAMES = [

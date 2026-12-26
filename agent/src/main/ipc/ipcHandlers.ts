@@ -1,12 +1,19 @@
-import { ipcMain, shell, type BrowserWindow } from "electron";
+import { app, ipcMain, shell, dialog, type BrowserWindow } from "electron";
+import path from "node:path";
+import { memoryLabels } from "../../shared/memoryLabels.js";
 import { authManager, SERVER_HTTP_URL } from "../auth/authManager.js";
 import type { Connection } from "../ws/connection.js";
 import { hasConsented, recordConsent } from "../consent.js";
 import { listCustomApps, removeCustomApp } from "../customApps/customAppStore.js";
-import { speakNative, stopNative } from "../tts/nativeTts.js";
 import { neuralVoice } from "../voice/neuralVoice.js";
+import { prepareStopKeyword, stopKeyword } from "../voice/stopKeywordModel.js";
 import { requestCancelActiveAutomation } from "../automation/automationRunner.js";
 import { cancelActiveAgentTask } from "../agent/agentHost.js";
+import { linkConnected } from "../agent/browserLink/link.js";
+import { clientFeatures } from "../agent/pcAgentBeta.js";
+import { chromeControlEnabled, enableChromeControl, disableChromeControl } from "../agent/chromeSession.js";
+import { requestInputPermission } from "../agent/a11y/portal.js";
+import { isPcAgentBetaOn, setPcAgentBeta, isScreenPermissionOn, readScreenPermission, setScreenPermission } from "../agent/pcAgentBetaStore.js";
 
 export interface IpcContext {
   win: BrowserWindow;
@@ -23,6 +30,31 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   ipcMain.handle("consent:hasConsented", () => hasConsented());
   ipcMain.handle("consent:record", () => recordConsent());
 
+  ipcMain.handle("auth:getMemories", (_e, after: unknown) => authManager.getMemories(after));
+  ipcMain.handle("auth:getActivity", event => {
+    if (event.sender !== ctx.win.webContents || !event.senderFrame || event.senderFrame !== ctx.win.webContents.mainFrame) {
+      throw new Error("invalid_request");
+    }
+    return authManager.getActivity();
+  });
+  let confirmingMemory = false;
+  ipcMain.handle("auth:forgetMemory", async (event, id: unknown) => {
+    if (confirmingMemory || event.senderFrame !== ctx.win.webContents.mainFrame) throw new Error("invalid_request");
+    confirmingMemory = true;
+    try {
+      return await authManager.forgetMemory(id, async text => {
+        const t = memoryLabels(authManager.getLanguage());
+        const result = await dialog.showMessageBox(ctx.win, {
+          type: "warning", title: t.title, message: t.warning,
+          detail: text, buttons: [t.cancel, t.confirm], defaultId: 0, cancelId: 0,
+        });
+        return result.response === 1;
+      });
+    } finally {
+      confirmingMemory = false;
+    }
+  });
+  ipcMain.handle("auth:getUsage", () => authManager.getUsage());
   ipcMain.handle("auth:getSession", () => ({
     loggedIn: authManager.isLoggedIn(),
     language: authManager.getLanguage(),
@@ -44,6 +76,34 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     ctx.connection.disconnect();
     await authManager.logout();
     ctx.onLoggedOut();
+  });
+
+  ipcMain.handle("pcAgent:get", () => isPcAgentBetaOn());
+  ipcMain.handle("pcAgent:set", (_e, on: unknown) => {
+    if (typeof on !== "boolean") throw new Error("invalid_request");
+    setPcAgentBeta(on);
+    // Re-announce the features now; the server replaces them on every client_hello, so no reconnect is needed.
+    ctx.connection.send({ type: "client_hello", features: clientFeatures(on, isScreenPermissionOn()) });
+    return on;
+  });
+  ipcMain.handle("browserLink:connected", () => linkConnected());
+  ipcMain.handle("browserLink:showFolder", async () => {
+    await shell.openPath(path.join(app.getPath("userData"), "browser-link", "extension"));
+  });
+  ipcMain.handle("chromeControl:get", () => chromeControlEnabled());
+  ipcMain.handle("chromeControl:set", async (_e, on: unknown) => {
+    if (typeof on !== "boolean") throw new Error("invalid_request");
+    const r = on ? await enableChromeControl() : await disableChromeControl();
+    return { ok: r.ok, message: r.message, enabled: await chromeControlEnabled() };
+  });
+  ipcMain.handle("inputPermission:request", () => requestInputPermission());
+
+  ipcMain.handle("screenPermission:get", () => readScreenPermission());
+  ipcMain.handle("screenPermission:set", (_e, on: unknown) => {
+    if (typeof on !== "boolean") throw new Error("invalid_request");
+    setScreenPermission(on);
+    ctx.connection.send({ type: "client_hello", features: clientFeatures(isPcAgentBetaOn(), on) });
+    return on;
   });
 
   ipcMain.handle("planner:get", () => authManager.getPlannerModel());
@@ -106,17 +166,18 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   ipcMain.handle("customApps:list", () => listCustomApps());
   ipcMain.handle("customApps:remove", (_e, name: string) => removeCustomApp(name));
 
-  // Linux-only native TTS fallback — see tts/nativeTts.ts for why. No-op to
-  // register on other platforms; renderer only calls these when
-  // window.jarvis.platform === "linux".
-  ipcMain.handle("tts:speak", (_e, text: string, language: string) => speakNative(text, language));
-
-  // Natural local voice. Returns base64 WAV, or null => renderer uses the system voice.
+  // Natural local voice. Returns base64 WAV, or null => the reply stays text only. No other voice is ever used.
+  ipcMain.handle("voice:status", (_e, language: unknown) =>
+    typeof language === "string" ? neuralVoice.status(language) : "unsupported");
   ipcMain.handle("voice:synthesize", (_e, text: unknown, language: unknown) => {
     if (typeof text !== "string" || typeof language !== "string" || text.length > 2000) return null;
     return neuralVoice.synthesize(text, language);
   });
-  ipcMain.on("tts:stop", () => {
-    void stopNative();
+  ipcMain.handle("voice:beginStop", (event) => event.senderFrame === ctx.win.webContents.mainFrame ? stopKeyword.begin() : null);
+  ipcMain.handle("voice:acceptStop", (event, id: unknown, samples: unknown, rate: unknown) =>
+    event.senderFrame === ctx.win.webContents.mainFrame ? stopKeyword.accept(id, samples, rate) : null);
+  ipcMain.on("voice:endStop", (event, id: unknown) => {
+    if (event.senderFrame === ctx.win.webContents.mainFrame) stopKeyword.end(id);
   });
+  prepareStopKeyword();
 }

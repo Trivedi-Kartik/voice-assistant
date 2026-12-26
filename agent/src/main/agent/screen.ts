@@ -3,6 +3,7 @@ import { authManager } from "../auth/authManager.js";
 import { captureScreenshotDataUri } from "../tools/computerUse/screenshotStep.js";
 import { performAction } from "../tools/computerUse/inputSim.js";
 import { portalClickAt } from "./a11y/portal.js";
+import { isScreenPermissionOn } from "./pcAgentBetaStore.js";
 import { isRiskyWebLabel } from "./guards.js";
 import type { AgentActionResult } from "./skills.js";
 
@@ -56,6 +57,9 @@ export async function screenClick(target: string, consented: boolean, confirmed:
     return { ok: false, message: "I couldn't ask the vision model where that is." };
   }
   if (!loc) return { ok: false, message: `I can't clearly see "${t}" on the screen.` };
+  // Real bug caught by the mocked vision test. A grant can be revoked while
+  // waiting for coordinates, before either input backend receives the click.
+  if (!isScreenPermissionOn()) return { ok: false, message: "Screen access is off." };
 
   const display = screen.getPrimaryDisplay();
   const { width, height } = display.size; // logical pixels

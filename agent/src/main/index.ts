@@ -1,3 +1,4 @@
+import path from "node:path";
 // Must be the very first import: authManager.ts/connection.ts read
 // process.env.SERVER_HTTP_URL/SERVER_WS_URL at module-load time, so .env has
 // to be loaded (when present) before those modules are required. Dev-only in
@@ -23,7 +24,11 @@ import { applyContentSecurityPolicy } from "./csp.js";
 import { neuralVoice } from "./voice/neuralVoice.js";
 import { handleAgentRequest, handleAgentStatus, resetAgentTask } from "./agent/agentHost.js";
 import { closeBrowser } from "./agent/browser/browser.js";
+import { startLink } from "./agent/browserLink/link.js";
+import { registerHost, writeHost } from "./agent/browserLink/install.js";
 import { stopPortal } from "./agent/a11y/portal.js";
+import { clientFeatures } from "./agent/pcAgentBeta.js";
+import { isPcAgentBetaOn, isScreenPermissionOn } from "./agent/pcAgentBetaStore.js";
 import type { ServerMessage } from "../shared/protocol.js";
 
 let win: BrowserWindow;
@@ -33,8 +38,8 @@ function handleServerMessage(msg: ServerMessage): void {
   switch (msg.type) {
     case "auth_ok":
       // Tell the server this build can play natural-voice audio (older builds never send this).
-      // "pc_agent": this build can run Karvix 2 PC tasks (server then offers pc_task instead of the old automation).
-      connection.send({ type: "client_hello", features: ["assistant_audio", "pc_agent"] });
+      // "pc_agent" only when the user switched on the Karvix 2 beta in Settings (server then also offers pc_task).
+      connection.send({ type: "client_hello", features: clientFeatures(isPcAgentBetaOn(), isScreenPermissionOn()) });
       return;
     case "transcript":
       win.webContents.send("conversation:transcript", msg.text);
@@ -93,6 +98,14 @@ const connection = new Connection({
   onServerMessage: handleServerMessage,
 });
 
+// Lets the Karvix extension in the user's own browser reach this app. An AppImage runs from a temporary mount, so the
+// helper must point at the AppImage file itself.
+async function startBrowserLink(): Promise<void> {
+  const dir = path.join(app.getPath("userData"), "browser-link");
+  await startLink(dir);
+  registerHost(writeHost(dir, process.env.APPIMAGE || process.execPath));
+}
+
 async function afterLogin(): Promise<void> {
   win.webContents.send("auth:sessionChanged", { loggedIn: true });
   await connection.connect();
@@ -106,8 +119,11 @@ app.whenReady().then(async () => {
   applyContentSecurityPolicy(!app.isPackaged);
   win = createMainWindow();
   startReminderScheduler();
-  // Natural local voice: downloads the model once in the background, then starts; system voice until then.
-  neuralVoice.start();
+  startBrowserLink().catch((err) => console.warn("[browserLink] unavailable", (err as NodeJS.ErrnoException).code ?? (err as Error).name));
+  // Notify without exposing native errors, paths or model data.
+  neuralVoice.start(() => {
+    if (!win.isDestroyed()) win.webContents.send("voice:statusChanged");
+  });
 
   registerIpcHandlers({
     win,

@@ -4,6 +4,11 @@ import type { LanguageCode } from "./i18n/languages.js";
 // Shared error classification used by both stt.ts and llm.ts (both call Groq),
 // so retry policy and user-facing messaging stay consistent across the two.
 
+// A dropped connection or a server fault at Groq: worth one more try.
+export function isTransientGroqError(err: unknown): boolean {
+  return err instanceof Groq.APIConnectionError || err instanceof Groq.InternalServerError;
+}
+
 export function isGroqRateLimit(err: unknown): boolean {
   return err instanceof Groq.RateLimitError;
 }

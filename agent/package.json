@@ -12,12 +12,13 @@
     "dev:renderer": "vite",
     "dev:electron": "wait-on -t 60000 tcp:5173 dist/main/index.js && electron .",
     "build": "npm run build:renderer && npm run build:main",
-    "build:main": "tsc -p tsconfig.main.json && node scripts/copy-assets.js",
+    "build:main": "tsc -p tsconfig.main.json && tsc -p tsconfig.extension.json && node scripts/copy-assets.js",
     "build:renderer": "vite build",
     "start": "electron .",
     "package": "npm run build && electron-builder",
-    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
-    "test": "npm run build:main && node --test test/"
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit && tsc -p tsconfig.extension.json --noEmit",
+    "test": "npm run build:main && node --test \"test/**/*.test.js\"",
+    "verify": "npm run typecheck && npm test"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
@@ -36,7 +37,7 @@
     "@types/ws": "^8.5.12",
     "@vitejs/plugin-react": "^4.3.1",
     "concurrently": "^8.2.2",
-    "electron": "^32.1.0",
+    "electron": "45.8.0",
     "electron-builder": "^25.0.5",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

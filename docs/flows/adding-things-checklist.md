@@ -1,0 +1,31 @@
+# Checklist: "I want to add X, which files do I touch?"
+
+Verified against code on 2026-12-12. This is a decision table, not a tutorial. Where a project skill exists, run it instead of copying steps: `add-tool`, `add-language`, `db-migration`, `log-change` (all under `.claude/skills/`). Read-only reviewers: `contract-sync-checker`, `tool-safety-reviewer`, `migration-reviewer` (`.claude/agents/`).
+
+Nothing is shared by import between `server/` and `agent/`; every "both sides" below is a manual edit.
+
+| I want to add... | Touch (server) | Touch (agent) | Also |
+|---|---|---|---|
+| **A client tool** (runs on the desktop, e.g. `open_app`) | `tools/toolNames.ts`; `tools/toolDefinitions.ts` (kind `client`, risk, optional `confirmationPrompt`); `i18n/confirmationPrompts.ts` if gated (7 languages); timeouts in `ws/session.ts:93-100` if slow | `shared/toolContract.ts`; `main/tools/<name>.ts`; register in `main/tools/index.ts`; `main/deviceCapabilities.ts`; timeout override in `tools/index.ts:44`; help/consent copy in 8 dictionaries | update `tools/toolDefinitions.test.ts` counts. Existing devices only get it after their next login (capabilities are sent at login). Run `add-tool`, then `tool-safety-reviewer`. Flow: `tool-execution-and-confirmation.md` |
+| **A server tool** (in-process, e.g. `remember_preference`) | `toolDefinitions.ts` (kind `server`); branch in `Session.handleServerTool` (`ws/session.ts:692`) | nothing | no capability needed. Offered to every device |
+| **A `pc_task` action** (planner can call it) | `agent/actions.ts` (`AGENT_ACTION_SCHEMAS`, `AGENT_ACTION_NAMES`, `toInternalAction`); `agent/runner.ts` `describe()`; `agent/safety.ts` if risky; confirm prompt kind in `agent/confirmPrompts.ts` (8 langs) if new | `main/agent/skills.ts` (`SKILLS`) or `desktop.ts`/`browser/`; route in `agentHost.ts` `act()`; device re-check in `guards.ts`/`agentHost.ts`; `UI_ACTIONS` set if a UI action | keep schemas small (token budget, `actions.ts` header). Add tests in `agent/agent.test.ts` and `agent/test/guards.test.js`. Flow: `pc-task-agent.md` |
+| **A language** | `i18n/languages.ts`, `messages.ts`, `confirmation.ts`, `confirmationPrompts.ts`, `agent/confirmPrompts.ts`, `tts/googleTts.ts` | `renderer/i18n/languages.ts`, new dictionary + `i18n/index.ts`, `audio/ttsPlayback.ts`, optionally `main/voice/neuralVoice.ts` | run `add-language` (it omits `agent/confirmPrompts.ts`, `googleTts.ts`, `neuralVoice.ts`; see `i18n.md`). Native review for machine translations |
+| **A WebSocket message** (client->server) | `protocol.ts` (`ClientMessage`); zod entry in `ws/clientMessage.ts` (frames not in the schema are silently dropped); `case` in `Session.handleMessage` (`ws/session.ts:192`); caps on string sizes | `shared/protocol.ts`; send via `Connection.send`; an IPC handler if the renderer originates it | test in `ws/clientMessage.test.ts` |
+| **A WebSocket message** (server->client) | `protocol.ts` (`ServerMessage`); emit via `Session.send` | `shared/protocol.ts`; `case` in `handleServerMessage` (`main/index.ts:32`); forward to renderer via an event if needed | old clients ignore unknown types (no default case), so additive messages are safe; gate behaviour on a `client_hello` feature (`KNOWN_CLIENT_FEATURES`, `session.ts:92`) |
+| **A client feature flag** | add to `KNOWN_CLIENT_FEATURES` (`session.ts:92`) and use it in `toolLoop.ts`/`Session` | add to the `client_hello` list (`main/index.ts:37`) | unknown strings are dropped on purpose |
+| **A DB model/column** | `prisma/schema.prisma`; migration via `db-migration` (never `migrate dev/reset/db push` against `server/.env`, it is production Neon; deploy is manual); accessor/store module; `@@map` snake_case table names | nothing | run `migration-reviewer`. Production does not auto-migrate. pgvector columns need raw SQL (`memory/memoryStore.ts`). Flow: `memory.md` |
+| **An HTTP endpoint** | route in `auth/routes.ts` or new router mounted in `index.ts:68-70`; `requireAuth`; zod body; `asyncHandler`; rate limit (`auth/authRateLimit.ts` or `rateLimit.ts`) | method on `AuthManager` (keeps the token in main), IPC handler, preload wrapper, d.ts | list it in `docs/flows/auth-and-sessions.md` |
+| **A `window.jarvis` capability** | maybe an endpoint (above) | `preload/index.ts` (wrapper in the right namespace); `ipc/ipcHandlers.ts` (handler with arg validation); `renderer/jarvis.d.ts` (`JarvisApi`); renderer call site | all three files or it fails typecheck/at runtime. Never expose `ipcRenderer` or tokens |
+| **An IPC channel** | - | pick the name `area:verb`; `ipcMain.handle` (needs a reply) or `ipcMain.on` (fire and forget) in `ipcHandlers.ts`; matching `invoke`/`send`/`on` in preload; main->renderer push uses `win.webContents.send` and a preload `on*` subscriber | add it to the channel list in `desktop-startup-and-ipc.md` |
+| **An env var / secret** | `env.ts` (`required()` or `numberEnv()`); `render.yaml` entry with `sync:false` for secrets; `docs/SETUP.md` | `agent/.env` is dev-only; packaged builds need a code default | never print or commit secrets; the `config/.env.*` style files are off-limits to agents |
+| **A platform-specific implementation** | - | `<name>.win.ts` and `<name>.linux.ts` siblings selected by the un-suffixed file (`appExec`, `appRegistry`, `addCustomApp`, `inputSim`); exclude from `deviceCapabilities.ts` on platforms without it | Windows paths are mostly untested on real hardware (UIA helper has a CI smoke test only) |
+| **A spoken reply/error string** | `messages.ts` `Messages` (all 8 languages) | - | use `getMessages(language)`; never hardcode English in `session.ts` |
+| **A new background/periodic job on the server** | - | - | the server is one process with in-memory state (`ws/userLock.ts`, pending maps); jobs and locks assume a single instance |
+
+## After any change
+1. `cd server && npm run typecheck && npm test`; `cd agent && npm run typecheck && npm test`.
+2. Run the relevant reviewer agent (contracts, tool safety, migration).
+3. Run `log-change` and update `docs/CHANGELOG.md` plus the matching `docs/flows/*.md` and folder `README.md`.
+4. For anything touching OS actions, run the desktop app (`npm run dev` in `agent/`) and test by voice; typechecks do not execute OS code.
+
+See `docs/CODEBASE_MAP.md` for the hand-duplicated contract table.

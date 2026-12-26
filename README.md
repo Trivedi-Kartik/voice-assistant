@@ -1,5 +1,7 @@
 # Karvix — voice assistant for your computer
 
+**[Implementation tracker — completed, in progress and next](docs/IMPLEMENTATION_TRACKER.md)** · [Product plan](docs/plans/2026-12-19-karvix-desktop-assistant.md)
+
 Talk to it, it talks back, and it can open apps, search the web, set reminders and more on your PC.
 
 ## Install (2 minutes)

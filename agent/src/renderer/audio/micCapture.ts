@@ -5,19 +5,9 @@
 export class MicCapture {
   private mediaRecorder: MediaRecorder | null = null;
   private stream: MediaStream | null = null;
-  // Chains each chunk's async base64-encode-then-send onto the previous one. This
-  // is load-bearing, not cosmetic: ondataavailable's handler being `async` does
-  // NOT make the browser wait for it before firing later events — `onstop` fires
-  // as soon as the event is dispatched, regardless of whether that chunk's
-  // encoding/IPC-send has actually finished. Without this chain, audio_end could
-  // reach the server before (or interleaved with) earlier chunks, corrupting the
-  // WebM file the server hands to Whisper. This was a real, confirmed bug:
-  // intermittent Groq "could not process file" errors, worse on short recordings.
-  private sendChain: Promise<void> = Promise.resolve();
-  // Bumped by every start() and every stop(). start() awaits getUserMedia (seconds, on the first
-  // permission prompt); if the user pressed Stop in that window, stop() was a no-op (no recorder
-  // yet) and start() then resumed and began recording anyway — mic hot and streaming with the UI
-  // showing idle. A start() whose generation is stale must release the stream instead.
+  // Invalidate pending permission, recorder events and encoding when a
+  // session ends or the next recording starts. Stop must never leave the
+  // mic running or send the rest of an utterance after task_cancel.
   private generation = 0;
 
   // Preferred first — same container/codec the server always expected
@@ -38,15 +28,14 @@ export class MicCapture {
   private static readonly MIME_CANDIDATES = ["audio/webm;codecs=opus", "audio/webm"];
 
   async start(onPermissionDenied: () => void): Promise<void> {
-    const generation = ++this.generation;
-    // Never leak a previous stream if one is somehow still held.
-    this.stream?.getTracks().forEach((track) => track.stop());
-    this.stream = null;
+    this.discard();
+    const generation = this.generation;
 
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
+      if (generation !== this.generation) return;
       if (err instanceof DOMException && err.name === "NotAllowedError") {
         onPermissionDenied();
         return;
@@ -68,7 +57,7 @@ export class MicCapture {
     // created.
     const releaseStream = () => {
       stream.getTracks().forEach((track) => track.stop());
-      this.stream = null;
+      if (this.stream === stream) this.stream = null;
     };
     const mimeType = MicCapture.MIME_CANDIDATES.find((t) => MediaRecorder.isTypeSupported(t));
     if (!mimeType) {
@@ -76,7 +65,6 @@ export class MicCapture {
       throw new Error("No supported audio recording format found on this device.");
     }
 
-    this.sendChain = Promise.resolve();
     let recorder: MediaRecorder;
     try {
       recorder = new MediaRecorder(stream, { mimeType });
@@ -86,11 +74,25 @@ export class MicCapture {
     }
     this.mediaRecorder = recorder;
 
+    // Real bug: onstop fires without waiting for asynchronous chunk encoding.
+    // Keep a queue per recording so audio_end follows every chunk in order,
+    // even for short clips, or Whisper can reject the WebM.
+    let sendChain = Promise.resolve();
     recorder.ondataavailable = (event) => {
-      if (event.data.size === 0) return;
-      this.sendChain = this.sendChain
-        .then(() => blobToBase64(event.data))
-        .then((base64) => window.jarvis.audio.sendChunk(base64));
+      if (generation !== this.generation || event.data.size === 0) return;
+      sendChain = sendChain.then(async () => {
+        if (generation !== this.generation) return;
+        const base64 = await blobToBase64(event.data);
+        if (generation === this.generation) window.jarvis.audio.sendChunk(base64);
+      });
+    };
+    recorder.onstop = () => {
+      if (generation !== this.generation) return;
+      this.mediaRecorder = null;
+      releaseStream();
+      void sendChain.then(() => {
+        if (generation === this.generation) window.jarvis.audio.sendEnd();
+      });
     };
 
     recorder.start(250);
@@ -102,17 +104,18 @@ export class MicCapture {
     return this.stream;
   }
 
+  // Normal end of speech: include MediaRecorder's final chunk.
   stop(): void {
-    this.generation++; // cancels a start() that is still waiting on getUserMedia
-    if (!this.mediaRecorder || this.mediaRecorder.state === "inactive") return;
-    this.mediaRecorder.onstop = () => {
-      // Wait for every queued chunk to actually finish sending, IN ORDER, before
-      // telling the server the utterance is complete.
-      this.sendChain.then(() => window.jarvis.audio.sendEnd());
-      this.stream?.getTracks().forEach((track) => track.stop());
-      this.stream = null;
-    };
-    this.mediaRecorder.stop();
+    if (this.mediaRecorder && this.mediaRecorder.state !== "inactive") this.mediaRecorder.stop();
+  }
+
+  // Session Stop: invalidate queued chunks and release the mic immediately.
+  discard(): void {
+    this.generation++;
+    this.stop();
+    this.mediaRecorder = null;
+    this.stream?.getTracks().forEach((track) => track.stop());
+    this.stream = null;
   }
 }
 

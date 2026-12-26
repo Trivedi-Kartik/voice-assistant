@@ -509,6 +509,11 @@ button:disabled { opacity: 0.6; cursor: default; }
 .settings-panel > *, .help-panel > * { width: 100%; max-width: clamp(340px, 46vw, 480px); }
 .settings-panel h2, .help-panel h2 { margin: 0 0 4px; font-size: 18px; }
 
+.activity-list, .activity-actions { list-style: none; margin: 12px 0 0; padding: 0; }
+.activity-heading, .activity-actions li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.activity-actions li { border-top: 1px solid var(--border-soft); padding: 8px 0; }
+.activity-heading time, .activity-actions li > span:last-child { color: var(--text-muted); font-size: .875rem; }
+
 .settings-card {
   width: 100%; background: var(--surface); border: 1px solid var(--border-soft); border-radius: 18px;
   padding: clamp(18px, 2.2vw, 26px); margin-bottom: 18px;
@@ -696,3 +701,10 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: rgba(13
 /* Rows must be as tall as their content (cards use overflow:hidden, which let a height-constrained grid squash them and clip
    their text); the grid scrolls instead. */
 .portal-grid { grid-auto-rows: max-content; }
+
+/* Karvix 2 PC agent beta switch (Settings). */
+.checkbox-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; cursor: pointer; }
+
+/* Settings switches (checkbox + label). The global input rules stretch a bare checkbox across the card; keep it small. */
+.settings-card .checkbox-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; text-align: left; line-height: 1.4; }
+.settings-card .checkbox-row input[type="checkbox"] { width: 18px; height: 18px; min-width: 18px; flex: 0 0 18px; margin: 0; padding: 0; accent-color: #a78bfa; }

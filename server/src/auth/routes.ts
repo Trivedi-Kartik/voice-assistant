@@ -2,6 +2,7 @@ import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { db } from "../db.js";
+import { listActivity } from "../tasks/activity.js";
 import { signAccessToken } from "./jwt.js";
 import { issueRefreshToken, rotateRefreshToken, revokeAllForDevice } from "./refreshTokens.js";
 import { issueWsTicket } from "./wsTicket.js";
@@ -32,19 +33,36 @@ const credentialsSchema = z.object({
   capabilities: z.array(z.string().max(64)).max(32).default([]),
 });
 
-async function upsertDevice(
+/**
+ * Registers or refreshes a device for `userId`. Returns false, and changes nothing, when `deviceId`
+ * already belongs to another account. Device ids are client-generated UUIDs, so a collision is
+ * either corruption or someone presenting another user's id; in both cases the foreign row must
+ * not be rewritten (its capabilities decide which tools its owner's sessions are offered).
+ *
+ * Update is scoped by owner (`updateMany` with `userId`), so the check and the write are one
+ * statement. Only when no row matched do we look at whether the id exists under someone else.
+ */
+export async function upsertDevice(
   userId: string,
   deviceId: string,
   deviceName: string,
   platform: string,
   capabilities: string[]
-) {
-  return db.device.upsert({
-    where: { id: deviceId },
-    update: { lastSeenAt: new Date(), deviceName, platform, capabilities },
-    create: { id: deviceId, userId, deviceName, platform, capabilities },
+): Promise<boolean> {
+  const owned = await db.device.updateMany({
+    where: { id: deviceId, userId },
+    data: { lastSeenAt: new Date(), deviceName, platform, capabilities },
   });
+  if (owned.count === 1) return true;
+
+  const taken = await db.device.findUnique({ where: { id: deviceId }, select: { id: true } });
+  if (taken) return false;
+
+  await db.device.create({ data: { id: deviceId, userId, deviceName, platform, capabilities } });
+  return true;
 }
+
+const DEVICE_TAKEN = { error: "device_belongs_to_another_account" } as const;
 
 async function issueSessionTokens(userId: string, deviceId: string, language: string) {
   const accessToken = signAccessToken({ userId, deviceId });
@@ -72,8 +90,19 @@ authRouter.post("/signup", signupLimiter, asyncHandler(async (req, res) => {
   // is still solidly within current security guidance (OWASP's floor) and
   // noticeably faster.
   const passwordHash = await bcrypt.hash(password, 10);
+  // A brand-new account cannot legitimately own a device that already exists, so refuse before
+  // creating the user (otherwise a rejected signup would leave an orphan account behind).
+  const deviceTaken = await db.device.findUnique({ where: { id: deviceId }, select: { id: true } });
+  if (deviceTaken) {
+    res.status(409).json(DEVICE_TAKEN);
+    return;
+  }
+
   const user = await db.user.create({ data: { email, passwordHash } });
-  await upsertDevice(user.id, deviceId, deviceName, platform, capabilities);
+  if (!(await upsertDevice(user.id, deviceId, deviceName, platform, capabilities))) {
+    res.status(409).json(DEVICE_TAKEN);
+    return;
+  }
 
   res.status(201).json(await issueSessionTokens(user.id, deviceId, user.language));
 }));
@@ -95,7 +124,11 @@ authRouter.post("/login", loginLimiter, asyncHandler(async (req, res) => {
     return;
   }
 
-  await upsertDevice(user.id, deviceId, deviceName, platform, capabilities);
+  // Checked after the password, so this response reveals nothing a valid login would not.
+  if (!(await upsertDevice(user.id, deviceId, deviceName, platform, capabilities))) {
+    res.status(409).json(DEVICE_TAKEN);
+    return;
+  }
   res.json(await issueSessionTokens(user.id, deviceId, user.language));
 }));
 
@@ -168,6 +201,79 @@ authRouter.delete(
   asyncHandler<AuthedRequest>(async (req, res) => {
     await db.user.update({ where: { id: req.auth!.userId }, data: { groqApiKeyEnc: null } });
     res.status(204).end();
+  })
+);
+
+const memoryId = z.string().uuid();
+const memoryPageSize = 20;
+
+authRouter.get(
+  "/me/activity",
+  requireAuth,
+  asyncHandler<AuthedRequest>(async (req, res) => {
+    res.set("Cache-Control", "private, no-store").json(await listActivity(req.auth!.userId));
+  })
+);
+
+authRouter.get(
+  "/me/memories",
+  requireAuth,
+  asyncHandler<AuthedRequest>(async (req, res) => {
+    const cursor = memoryId.optional().safeParse(req.query.after);
+    const target = memoryId.optional().safeParse(req.query.id);
+    if (!cursor.success || !target.success || (cursor.data && target.data)) {
+      res.status(400).json({ error: "invalid_cursor" });
+      return;
+    }
+    const rows = await db.memoryFact.findMany({
+      where: {
+        userId: req.auth!.userId,
+        ...(cursor.data ? { id: { gt: cursor.data } } : {}),
+        ...(target.data ? { id: target.data } : {}),
+      },
+      select: { id: true, factText: true },
+      orderBy: { id: "asc" },
+      take: memoryPageSize + 1,
+    });
+    const items = rows.slice(0, memoryPageSize).map(({id, factText}) => ({id, factText}));
+    res.set("Cache-Control", "private, no-store").json({
+      items, next: rows.length > memoryPageSize ? items[items.length - 1].id : null,
+    });
+  })
+);
+
+authRouter.delete(
+  "/me/memories/:id",
+  requireAuth,
+  asyncHandler<AuthedRequest>(async (req, res) => {
+    const id = memoryId.safeParse(req.params.id);
+    if (!id.success) {
+      res.status(400).json({ error: "invalid_memory_id" });
+      return;
+    }
+    // A single scoped delete avoids an ownership-check race and hides foreign IDs.
+    const result = await db.memoryFact.deleteMany({ where: { id: id.data, userId: req.auth!.userId } });
+    res.status(result.count === 1 ? 204 : 404).end();
+  })
+);
+
+authRouter.get(
+  "/me/usage",
+  requireAuth,
+  asyncHandler<AuthedRequest>(async (req, res) => {
+    const day = new Date();
+    day.setUTCHours(0, 0, 0, 0);
+    const row = await db.usageEvent.findUnique({
+      where: { userId_day: { userId: req.auth!.userId, day } },
+      select: { turnCount: true, groqSttSeconds: true, groqTokensIn: true, groqTokensOut: true },
+    });
+    res.set("Cache-Control", "private, no-store").json({
+      day: day.toISOString().slice(0, 10),
+      turnCount: row?.turnCount ?? 0,
+      groqSttSeconds: row?.groqSttSeconds ?? 0,
+      groqTokensIn: row?.groqTokensIn ?? 0,
+      groqTokensOut: row?.groqTokensOut ?? 0,
+    });
   })
 );
 

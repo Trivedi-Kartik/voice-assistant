@@ -1,4 +1,5 @@
 import { redis } from "./redis.js";
+import type { TurnUsage } from "./turnUsage.js";
 import { db } from "./db.js";
 import { env } from "./env.js";
 
@@ -48,11 +49,22 @@ export async function checkAndConsumePcTask(userId: string, hasByok: boolean): P
   return { allowed: true, remaining: env.pcTaskDailyCap - count };
 }
 
+// Fail CLOSED: if the cap cannot be read (Redis down, timeout) the task is refused, not started. Starting it
+// would let every user spend the shared Groq key freely during an outage. (Found 2026-12-12; see pcTaskCap.test.ts.)
+export async function pcTaskAllowanceOrRefuse(check: () => Promise<TurnCheck>): Promise<TurnCheck> {
+  try {
+    return await check();
+  } catch (err) {
+    console.error("[rateLimit] PC-task cap unavailable; refusing the task", err);
+    return { allowed: false, remaining: 0 };
+  }
+}
+
 // Fire-and-forget durable log for your own usage visibility — not used for the
 // live gating decision above.
 export async function recordUsage(
   userId: string,
-  delta: { sttSeconds?: number; tokensIn?: number; tokensOut?: number }
+  delta: TurnUsage
 ): Promise<void> {
   const day = new Date();
   day.setUTCHours(0, 0, 0, 0);
@@ -65,13 +77,13 @@ export async function recordUsage(
       groqSttSeconds: delta.sttSeconds ?? 0,
       groqTokensIn: delta.tokensIn ?? 0,
       groqTokensOut: delta.tokensOut ?? 0,
-      turnCount: 1,
+      turnCount: delta.turnCount,
     },
     update: {
       groqSttSeconds: { increment: delta.sttSeconds ?? 0 },
       groqTokensIn: { increment: delta.tokensIn ?? 0 },
       groqTokensOut: { increment: delta.tokensOut ?? 0 },
-      turnCount: { increment: 1 },
+      turnCount: { increment: delta.turnCount },
     },
   });
 }

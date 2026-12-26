@@ -62,7 +62,7 @@ export const AGENT_ACTION_SCHEMAS: ToolSchema[] = [
   ),
   fn(
     "web",
-    "Use the web in the user's dedicated browser (preferred for websites, shopping, forms). ops: open(url) | observe | click(element) | fill(element,text) " +
+    "Use the web in the user's browser (preferred for websites, shopping, forms). ops: open(url) | observe | click(element) | fill(element,text) " +
       "| press(key) | scroll(direction) | back | read | close. Elements come as [w12] ids from the page listing. The user types passwords/payment " +
       "details themselves — never fill those; ask them. You may add to cart and go through checkout, but the final Place order/Pay/Send click needs the user's yes (automatic).",
     {

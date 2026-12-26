@@ -1,6 +1,8 @@
 import Groq from "groq-sdk";
+import { addGroqTokens } from "./turnUsage.js";
+import { withGroqKey } from "./groqPool.js";
 import type { ToolSchema } from "./tools/schemas.js";
-import { isGroqRateLimit, isRetryableToolUseFailure, getRetryAfterSeconds, sleep } from "./groqErrors.js";
+import { isGroqRateLimit, isRetryableToolUseFailure, isTransientGroqError, getRetryAfterSeconds, sleep } from "./groqErrors.js";
 
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
@@ -32,7 +34,9 @@ export interface LlmStepResult {
 // tool_use_failed retry logic below was tuned against Llama 3.3's specific
 // failure rate and needs re-verification against real usage on this model,
 // not assumed to carry over unchanged.
-export const DEFAULT_CHAT_MODEL = "openai/gpt-oss-120b";
+// Karvix never switches models by itself. GROQ_CHAT_MODEL is a manual override (for example openai/gpt-oss-20b, which has its
+// own daily quota when the free daily limit of the default model is used up). Unset or empty means the default.
+export const DEFAULT_CHAT_MODEL = process.env.GROQ_CHAT_MODEL || "openai/gpt-oss-120b";
 const MODEL = DEFAULT_CHAT_MODEL;
 
 // Without retrying, both failure modes below surfaced to users as an
@@ -48,16 +52,18 @@ const RATE_LIMIT_RETRY_DELAY_MS = 1500;
 // failure. Confirmed via real testing: a ~10min daily-quota reset produced 6
 // useless retries before this fix.
 const MAX_SHORT_RATE_LIMIT_WAIT_SECONDS = 5;
+const MAX_TOTAL_WAIT_MS = 8000;
 
 // One step of the tool-calling loop: send history + tool schemas, get back either
 // plain text (done) or one/more tool_calls. The caller (ws/session.ts) is
 // responsible for running the loop — sending tool_call to the client, awaiting
 // tool_result, appending it, and calling this again — since that round-trip has to
 // cross the WebSocket to the device that actually executes tools.
-export async function runLlmStep(
+async function runLlmStepWithKey(
   apiKey: string,
   messages: ChatMessage[],
   tools: ToolSchema[],
+  lastKey: boolean,
   opts: {
     // Defaults to the production model; only dev tooling (the PC-agent eval) passes another one.
     model?: string;
@@ -68,7 +74,10 @@ export async function runLlmStep(
 ): Promise<LlmStepResult> {
   const model = opts.model ?? MODEL;
   const retryToolUse = opts.retryToolUseFailures ?? true;
-  const groq = new Groq({ apiKey });
+  // The SDK's own retries wait for up to a minute, twice, on a rate limit and tell nobody. Retrying is done below.
+  const groq = new Groq({ apiKey, maxRetries: 0, timeout: 30_000 });
+  let reconnected = false;
+  let waited = 0; // short waits add up, and the user hears nothing meanwhile
 
   let completion;
   for (let attempt = 1; ; attempt++) {
@@ -81,11 +90,17 @@ export async function runLlmStep(
       });
       break;
     } catch (err) {
+      if (isTransientGroqError(err) && !reconnected) {
+        reconnected = true;
+        continue;
+      }
       const rateLimited = isGroqRateLimit(err);
+      if (rateLimited && !lastKey) throw err; // another key can answer now
       const retryAfter = rateLimited ? getRetryAfterSeconds(err) : null;
       const isLongWait = retryAfter !== null && retryAfter > MAX_SHORT_RATE_LIMIT_WAIT_SECONDS;
+      const wait = Math.max(RATE_LIMIT_RETRY_DELAY_MS, (retryAfter ?? 0) * 1000);
 
-      if (isLongWait || attempt >= MAX_GENERATION_RETRIES || !(rateLimited || (retryToolUse && isRetryableToolUseFailure(err)))) {
+      if (isLongWait || (rateLimited && waited + wait > MAX_TOTAL_WAIT_MS) || attempt >= MAX_GENERATION_RETRIES || !(rateLimited || (retryToolUse && isRetryableToolUseFailure(err)))) {
         throw err;
       }
       // warn, not error: this is the expected/handled path (see comment above and
@@ -97,10 +112,14 @@ export async function runLlmStep(
       console.warn(
         `[llm] retrying (attempt ${attempt}/${MAX_GENERATION_RETRIES}, reason=${rateLimited ? "rate_limited" : "tool_use_failed"})`
       );
-      if (rateLimited) await sleep(RATE_LIMIT_RETRY_DELAY_MS);
+      if (rateLimited) {
+        waited += wait;
+        await sleep(wait);
+      }
     }
   }
 
+  addGroqTokens(completion.usage);
   const choice = completion.choices[0];
   if (!choice?.message) {
     throw new Error("Groq returned no completion choice");
@@ -139,4 +158,14 @@ function safeParseArgs(raw: string): unknown {
   } catch {
     return {};
   }
+}
+
+// Shared-key failover (groqPool.ts): a rate-limited shared key is retried with the second shared key.
+export function runLlmStep(
+  apiKey: string,
+  messages: ChatMessage[],
+  tools: ToolSchema[],
+  opts: { model?: string; retryToolUseFailures?: boolean } = {}
+): Promise<LlmStepResult> {
+  return withGroqKey(apiKey, (key, last) => runLlmStepWithKey(key, messages, tools, last, opts));
 }

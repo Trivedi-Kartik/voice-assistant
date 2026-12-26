@@ -1,5 +1,7 @@
 # Implementation Roadmap (Phase 0 deliverable)
 
+This is the earlier architecture roadmap. Follow the [implementation tracker](IMPLEMENTATION_TRACKER.md) for current product work and release status.
+
 Phase numbers follow `KARVIX_2_MASTER_BUILD_DOCUMENTATION.md` where the order still holds. Three splits/reorderings are made relative to the master doc's generic phase list, each explained below, because this repository's actual state makes the generic order unsafe or wasteful. This document does not authorize starting any phase beyond Phase 0 — see `KARVIX_CLAUDE_CODE_START_PROMPT.md`'s own instruction not to begin Phase 1 until Phase 0's deliverables are reviewed.
 
 **Intended execution order** (the section headers below are grouped by master-doc phase number, not execution order — read this line, not heading order): `0 → 1 → 2 → 3a → 4 → 5 → 3b → 6...`. Phase 3b (real local-model work) is listed textually before Phase 5 only because it shares a number family with 3a; it does not start until its own hardware-capability gate is resolved, and can slide later than 5, or run in parallel, without affecting anything else in this order.

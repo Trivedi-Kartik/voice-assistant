@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { BotAvatar } from "./BotAvatar";
+import { KarvixMark } from "./KarvixMark";
 
 interface Turn {
   role: "user" | "assistant";
@@ -18,13 +18,12 @@ export function ConversationView({ turns }: { turns: Turn[] }) {
   }, [turns]);
 
   return (
-    <div className="conversation-view" ref={scrollRef}>
+    <div className="conversation-view" role="log" tabIndex={0} ref={scrollRef}>
       {turns.map((turn, i) => {
         return (
           <div key={i} className={`turn-row turn-row-${turn.role}`}>
-            {turn.role === "assistant" && <BotAvatar />}
+            {turn.role === "assistant" && <KarvixMark />}
             <div className={`turn turn-${turn.role}`}>{turn.text}</div>
-            {turn.role === "user" && <span className="turn-avatar-user">Y</span>}
           </div>
         );
       })}

@@ -1,6 +1,6 @@
 import type { TriggerSource } from "../hotkey/triggerSource.js";
 
-// NOT wired in v1 (see docs/ROADMAP.md Phase 3 — wake-word comes after wider
+// NOT wired in v1 (see docs/IMPLEMENTATION_ROADMAP.md — wake-word comes after wider
 // automation trust/retention is established, since always-listening is a bigger
 // consent surface on a hosted multi-tenant product than on-demand hotkey capture).
 //

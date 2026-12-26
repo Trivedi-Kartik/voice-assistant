@@ -1,4 +1,4 @@
-// Durable, relational data. As of Phase 2 (see ROADMAP.md), conversation
+// Durable, relational data. As of Phase 2 (see docs/IMPLEMENTATION_ROADMAP.md), conversation
 // transcripts and per-user preference memory ARE persisted here — this is an
 // explicit, disclosed feature, not the v1 default (v1 kept transcripts ephemeral
 // in Redis only). See docs/ARCHITECTURE.md for the full reasoning and what
@@ -27,8 +27,8 @@ model User {
   plannerProvider  String? @map("planner_provider")
   plannerModel     String? @map("planner_model")
   plannerApiKeyEnc Bytes?  @map("planner_api_key_enc") // AES-256-GCM ciphertext, same scheme as groqApiKeyEnc
-  // One of the 8 languages Meta officially validated Llama 3.3 70B on — see
-  // docs/ARCHITECTURE.md "Multi-language support". A personal, per-account
+  // One of the 8 supported languages (Meta validated Llama 3.3 70B on them; the live
+  // model is gpt-oss-120b, unverified for these) — see docs/ARCHITECTURE.md "Multi-language support". A personal, per-account
   // preference (follows the user across devices), same precedent as
   // groqApiKeyEnc above — NOT a Device-level field like platform/capabilities,
   // which describe hardware, not a person's preference.
@@ -198,9 +198,14 @@ model TaskStep {
   toolName      String?  @map("tool_name")
   resultOk      Boolean? @map("result_ok")
   resultMessage String?  @map("result_message") @db.Text
+  // V4c-2 retry ledger (tasks/stepLedger.ts): kind='workflow_step' rows carry a normalised step key (never the raw
+  // text) and whether the device itself verified the change. Null/false on every older row.
+  stepKey       String?  @map("step_key")
+  stepVerified  Boolean  @default(false) @map("step_verified")
   createdAt     DateTime @default(now()) @map("created_at")
 
   @@index([taskId, stepIndex])
+  @@index([stepKey])
   @@map("task_steps")
 }
 
@@ -211,8 +216,8 @@ model TaskStep {
 // which would be much harder to make predictable or explain to a user.
 // `embedding` is Prisma's `Unsupported` type: Prisma Client can't generate typed
 // accessors for pgvector's `vector` type, so all reads/writes to this column go
-// through raw SQL (see memory/memoryStore.ts) — the column still exists and is
-// indexed like any other, just not through the generated Client API.
+// through raw SQL (see memory/memoryStore.ts). No vector index exists in the
+// migrations, so similarity search scans the user's rows (unindexed, per-user).
 model MemoryFact {
   id              String    @id @default(uuid())
   userId          String    @map("user_id")

@@ -43,6 +43,9 @@ const TOOL_TIMEOUT_MS = 10_000;
 // strict default.
 const TOOL_TIMEOUT_OVERRIDES: Partial<Record<string, number>> = {
   add_custom_app: 90_000,
+  // Starting the Karvix browser window and reaching a slow site.
+  open_url: 20_000,
+  web_search: 20_000,
 };
 
 // Guarantees a ToolResult is ALWAYS produced — parse failure, execution throw, or
