@@ -99,7 +99,8 @@ it("returns bounded Activity for the authenticated account without private step 
     "completed", "partial", "blocked", "stopped", "unknown", "unknown", "unknown", "unknown",
   ]);
   expect(result[0]).toEqual({ id: "a", startedAt: startedAt.toISOString(), outcome: "completed",
-    actions: [{ name: "set_reminder", ok: true }], truncated: false });
+    answered: false, actions: [{ name: "set_reminder", ok: true }], truncated: false });
+  expect((result as unknown as { answered: boolean }[]).map((item) => item.answered)).toEqual([...Array(7).fill(false), true]);
   expect(result[4].actions).toEqual([{ name: "pc_task", ok: null }]);
   expect(result[5].truncated).toBe(true);
   expect(result[5].actions).toHaveLength(12);

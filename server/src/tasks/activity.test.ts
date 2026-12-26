@@ -44,6 +44,15 @@ describe("Activity outcome rules", () => {
     expect(result.actions).toEqual([{ name: "other", ok: null }]);
     expect(result.outcome).toBe("unknown");
   });
+  it("a finished turn that needed no action is answered, and older apps still get an outcome they accept", async () => {
+    expect(await outcome("completed", [])).toMatchObject({ outcome: "unknown", answered: true, actions: [] });
+  });
+  it("nothing else is ever answered", async () => {
+    for (const status of ["running", "failed", "paused", "cancelled"]) expect((await outcome(status, [])).answered, status).toBe(false);
+    for (const step of [ok("set_reminder"), bad("open_app"), ok("pc_task"), ok("made_up")]) {
+      expect((await outcome("completed", [step])).answered, step.toolName).toBe(false);
+    }
+  });
   it("cancelled and paused win over recorded steps", async () => {
     expect((await outcome("cancelled", [ok("open_app")])).outcome).toBe("stopped");
     expect((await outcome("paused", [ok("open_app")])).outcome).toBe("blocked");

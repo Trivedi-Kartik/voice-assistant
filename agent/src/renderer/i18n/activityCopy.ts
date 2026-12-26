@@ -1,7 +1,7 @@
 const fields = [
   "title", "loading", "unavailable", "retry", "empty", "recovery",
   "completed", "partial", "blocked", "stopped", "unknown",
-  "reportedSuccess", "reportedFailure", "noResult", "truncated",
+  "reportedSuccess", "reportedFailure", "noResult", "truncated", "answered",
 ] as const;
 
 const copy: Record<string, readonly string[]> = {
@@ -9,49 +9,49 @@ const copy: Record<string, readonly string[]> = {
     "Activity", "Loading activity…", "Activity is unavailable.", "Retry", "No recorded activity yet.",
     "Check what changed before repeating an incomplete or uncertain request.",
     "Completed", "Partly completed", "Paused", "Stopped", "Outcome unknown",
-    "Reported success", "Reported failure", "No result recorded", "More actions were recorded.",
+    "Reported success", "Reported failure", "No result recorded", "More actions were recorded.", "Answered",
   ],
   hi: [
     "गतिविधि", "गतिविधि लोड हो रही है…", "गतिविधि अभी उपलब्ध नहीं है।", "फिर कोशिश करें", "अभी कोई गतिविधि दर्ज नहीं है।",
     "अधूरा या अनिश्चित अनुरोध दोहराने से पहले देखें कि क्या बदला।",
     "पूरा हुआ", "आंशिक रूप से पूरा", "रुका हुआ", "बंद किया गया", "नतीजा अज्ञात",
-    "सफलता दर्ज", "विफलता दर्ज", "कोई नतीजा दर्ज नहीं", "और कार्रवाइयाँ दर्ज हैं।",
+    "सफलता दर्ज", "विफलता दर्ज", "कोई नतीजा दर्ज नहीं", "और कार्रवाइयाँ दर्ज हैं।", "जवाब दिया गया",
   ],
   es: [
     "Actividad", "Cargando actividad…", "La actividad no está disponible.", "Reintentar", "Todavía no hay actividad registrada.",
     "Revisa qué cambió antes de repetir una solicitud incompleta o de resultado incierto.",
     "Completado", "Completado en parte", "En pausa", "Detenido", "Resultado desconocido",
-    "Éxito registrado", "Fallo registrado", "Sin resultado", "Se registraron más acciones.",
+    "Éxito registrado", "Fallo registrado", "Sin resultado", "Se registraron más acciones.", "Respondido",
   ],
   fr: [
     "Activité", "Chargement de l’activité…", "L’activité est indisponible.", "Réessayer", "Aucune activité enregistrée pour le moment.",
     "Vérifiez ce qui a changé avant de répéter une demande incomplète ou au résultat incertain.",
     "Terminé", "Partiellement terminé", "En pause", "Arrêté", "Résultat inconnu",
-    "Réussite signalée", "Échec signalé", "Aucun résultat enregistré", "D’autres actions ont été enregistrées.",
+    "Réussite signalée", "Échec signalé", "Aucun résultat enregistré", "D’autres actions ont été enregistrées.", "Répondu",
   ],
   de: [
     "Aktivität", "Aktivität wird geladen…", "Die Aktivität ist nicht verfügbar.", "Erneut versuchen", "Noch keine Aktivität erfasst.",
     "Prüfe die Änderungen, bevor du eine unvollständige Anfrage oder eine Anfrage mit unklarem Ergebnis wiederholst.",
     "Abgeschlossen", "Teilweise abgeschlossen", "Pausiert", "Gestoppt", "Ergebnis unbekannt",
-    "Erfolg gemeldet", "Fehler gemeldet", "Kein Ergebnis erfasst", "Weitere Aktionen wurden erfasst.",
+    "Erfolg gemeldet", "Fehler gemeldet", "Kein Ergebnis erfasst", "Weitere Aktionen wurden erfasst.", "Beantwortet",
   ],
   it: [
     "Attività", "Caricamento delle attività…", "Le attività non sono disponibili.", "Riprova", "Nessuna attività registrata.",
     "Controlla cosa è cambiato prima di ripetere una richiesta incompleta o con esito incerto.",
     "Completato", "Completato in parte", "In pausa", "Interrotto", "Esito sconosciuto",
-    "Successo segnalato", "Errore segnalato", "Nessun esito registrato", "Sono state registrate altre azioni.",
+    "Successo segnalato", "Errore segnalato", "Nessun esito registrato", "Sono state registrate altre azioni.", "Risposto",
   ],
   pt: [
     "Atividade", "Carregando atividade…", "A atividade está indisponível.", "Tentar novamente", "Nenhuma atividade registrada ainda.",
     "Confira o que mudou antes de repetir uma solicitação incompleta ou com resultado incerto.",
     "Concluído", "Concluído em parte", "Em pausa", "Interrompido", "Resultado desconhecido",
-    "Sucesso relatado", "Falha relatada", "Nenhum resultado registrado", "Outras ações foram registradas.",
+    "Sucesso relatado", "Falha relatada", "Nenhum resultado registrado", "Outras ações foram registradas.", "Respondido",
   ],
   th: [
     "กิจกรรม", "กำลังโหลดกิจกรรม…", "ไม่สามารถเปิดกิจกรรมได้", "ลองอีกครั้ง", "ยังไม่มีกิจกรรมที่บันทึกไว้",
     "ตรวจสอบสิ่งที่เปลี่ยนแปลงก่อนทำคำขอที่ไม่เสร็จหรือไม่ทราบผลอีกครั้ง",
     "เสร็จแล้ว", "เสร็จบางส่วน", "พักไว้", "หยุดแล้ว", "ไม่ทราบผล",
-    "ระบบรายงานว่าสำเร็จ", "ระบบรายงานว่าล้มเหลว", "ไม่มีผลที่บันทึกไว้", "มีการบันทึกการดำเนินการเพิ่มเติม",
+    "ระบบรายงานว่าสำเร็จ", "ระบบรายงานว่าล้มเหลว", "ไม่มีผลที่บันทึกไว้", "มีการบันทึกการดำเนินการเพิ่มเติม", "ตอบแล้ว",
   ],
 };
 

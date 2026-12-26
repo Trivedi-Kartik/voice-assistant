@@ -739,6 +739,19 @@ describe("Phase 1 slice 2: task recording (no behavior change)", () => {
     expect(completeTask).not.toHaveBeenCalledWith("task-1", "completed");
   });
 
+  it("does not mark an approved note completed when its step record was lost", async () => {
+    const { session } = await makeSession();
+    Object.assign(session, { activeAgent: { waiting: "confirm", goal: "append to notes", standaloneAppend: true, cancel: vi.fn(),
+      correctedAppend: () => undefined, resumeWithConfirmation: vi.fn(async () => ({ kind: "done", summary: "Added." })) } });
+    vi.mocked(appendTaskStep).mockRejectedValueOnce(new Error("db unavailable"));
+
+    await driveTurn(session, "yes");
+
+    await vi.waitFor(() => expect(completeTask).toHaveBeenCalled());
+    expect(vi.mocked(completeTask).mock.calls).toEqual([["task-1", "failed"]]);
+    expect(runLlmStep).not.toHaveBeenCalled(); // the note's own ending, not the model's
+  });
+
   it("closes the task only after every step write has settled", async () => {
     const { session } = await makeSession();
     let release!: () => void;

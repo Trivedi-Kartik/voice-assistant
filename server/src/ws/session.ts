@@ -424,6 +424,13 @@ export class Session {
         resultMessage: result?.message,
       }).then(() => true, (err) => { console.error("[session] appendTaskStep failed", err); return false; }));
     };
+    // Every ending that may be "completed" goes through here. Off the turn's critical path: wait for the step rows, and
+    // downgrade to "failed" if any was lost, so Activity never says "completed" or "answered" without proof.
+    const closeTask = (id: string, status: TaskStatus) => {
+      void Promise.all(stepWrites)
+        .then((landed) => completeTask(id, status === "completed" && !landed.every(Boolean) ? "failed" : status))
+        .catch((err) => console.error("[session] completeTask failed", err));
+    };
 
     try {
       const endLimits = this.timer.start("limits");
@@ -632,8 +639,7 @@ export class Session {
           // one, was started with it). `withReminder` is false when a verified reminder was already set earlier.
           const reminderNote = runner.standaloneAppend && runner.withReminder && result.ok ? ` ${messages.appendReminderNotSet}` : "";
           await this.speakAndEndTurn(`${result.message}${reminderNote}`);
-          if (taskId) void completeTask(taskId, this.cancelRequested ? "cancelled" : result.ok ? "completed" : "failed")
-            .catch((err) => console.error("[session] completeTask failed", err));
+          if (taskId) closeTask(taskId, this.cancelRequested ? "cancelled" : result.ok ? "completed" : "failed");
           this.currentTaskId = undefined;
           await this.finishTurnEarly();
           return;
@@ -736,14 +742,7 @@ export class Session {
       console.log(`[turn] user=${this.userId.slice(0, 8)} loop outcome=${loopResult.outcome}`);
       taskFinalStatus = loopResult.outcome;
 
-      if (taskId) {
-        // Off the turn's critical path: wait for the step rows, and downgrade to "failed" if any was
-        // lost, so Activity can say "unknown" or "partly" instead of an unproven "completed".
-        const closingTaskId = taskId;
-        void Promise.all(stepWrites)
-          .then((landed) => completeTask(closingTaskId, landed.every(Boolean) ? taskFinalStatus : "failed"))
-          .catch((err) => console.error("[session] completeTask failed", err));
-      }
+      if (taskId) closeTask(taskId, taskFinalStatus);
       this.currentTaskId = undefined;
       await this.finishTurnEarly();
     } catch (err) {

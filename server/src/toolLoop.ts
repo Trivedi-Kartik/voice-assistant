@@ -204,6 +204,7 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
       }
       // The desktop can stop the task while we wait for its action result.
       if (deps.isCancelled()) return { outcome: "cancelled" };
+      deps.recordTaskStep("server_tool", "pc_task", scriptResult); // keys were pressed or tried, so this turn was more than an answer
       const pauseWith = (scriptResult.data as { speakAndPause?: unknown } | undefined)?.speakAndPause;
       if (typeof pauseWith === "string" && pauseWith) {
         await deps.speakAndEndTurn(pauseWith);
@@ -222,6 +223,7 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
     if (deps.isCancelled()) return { outcome: "cancelled" };
 
     let assistantMessage, toolCalls;
+    let leaked = false;
     for (let leakAttempt = 0; ; leakAttempt++) {
       const endLlm = deps.stage?.("llm");
       try {
@@ -240,7 +242,7 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
         endLlm?.();
       }
       if (deps.isCancelled()) return { outcome: "cancelled" };
-      const leaked = toolCalls.length === 0 && looksLikeLeakedToolCall(assistantMessage.content);
+      leaked = toolCalls.length === 0 && looksLikeLeakedToolCall(assistantMessage.content);
       if (!leaked || leakAttempt >= MAX_LEAKED_CALL_RETRIES) break;
       console.warn(`[llm] retrying leaked tool-call-as-text (attempt ${leakAttempt + 1}/${MAX_LEAKED_CALL_RETRIES})`);
     }
@@ -279,8 +281,8 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
       await appendMessage(deps.conversationId, "assistant", finalText).catch((err) =>
         console.error("[toolLoop] appendMessage(assistant) failed", err)
       );
-      deps.recordTaskStep("assistant_text", undefined, { ok: true, message: finalText });
-      return { outcome: "completed" };
+      deps.recordTaskStep("assistant_text", undefined, { ok: !leaked, message: finalText });
+      return { outcome: leaked ? "failed" : "completed" }; // still written as text after every retry: what was asked never ran
     }
 
     // The model API requires a result for every tool in the batch, even on early exit.

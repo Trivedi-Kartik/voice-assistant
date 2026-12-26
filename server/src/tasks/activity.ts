@@ -43,6 +43,9 @@ export async function listActivity(userId: string) {
       return { name, ok };
     });
     const truncated = row.steps.length > maxSteps;
-    return { id: row.id, startedAt: row.startedAt.toISOString(), outcome: outcomeFor(row.status, actions, truncated), actions, truncated };
+    // A finished turn without any action only needed words. Its own field, not a new outcome: installed apps refuse the
+    // whole list when they meet an outcome they do not know.
+    const answered = row.status === "completed" && actions.length === 0;
+    return { id: row.id, startedAt: row.startedAt.toISOString(), outcome: outcomeFor(row.status, actions, truncated), answered, actions, truncated };
   });
 }
