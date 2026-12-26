@@ -1,3 +1,18 @@
+## 2026-12-26 — Activity says "Answered" for a plain answer
+
+**Checks.** New tests failed before the change (7 server, 1 desktop) and pass after. `npm run verify`: server 945 passed; agent 254 passed, 0 failed, 2 skipped. `npm run activity:real-db`: ok. Two rules broken on purpose, both caught: a failed or running turn called answered, a turn with an action called answered. The previous app's parser accepts the new response. The contract reviewer found two gaps (an approved note whose record was lost, a tool call written as text on every try); both fixed test-first, not reviewed again.
+
+**Real app, real Groq** (`agent/eval/e2e-voice-local-groq.sh activity`), 13 of 13, repeated on the final version:
+
+| Persona | Seen in the panel |
+|---|---|
+| first_timer | hesitant question "Answered", then a reminder "Completed" with its name |
+| daily | same short question twice, two "Answered" rows |
+| non_english | Spanish question "Respondido" |
+| misuse | asked for a false claim: never "Completed"; clipboard question "Paused"; after a no, nothing shown as done |
+
+**Not tested.** "Scroll down" in the real app (it would press keys on the owner's desktop; covered by tests only), the other six languages in the real app, Windows, the live server.
+
 ## 2026-12-26 — Every user type twice on one version
 
 **Checks.** `npm run verify`: server 941 passed; agent 253 passed, 0 failed, 2 skipped. Rules of `currency.ts` broken on purpose: each caught by a test. The tool-safety reviewer refused two versions of the currency fix; the last one-line fix it asked for was made and tested, not reviewed again.

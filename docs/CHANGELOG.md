@@ -4,6 +4,11 @@ All notable changes to this project are logged here, most recent first.
 This file is updated every time we add or change something — treat it as the
 source of truth for "what actually exists right now" vs. the Roadmap's "what's next."
 
+## 2026-12-26 — Activity: a plain answer is "Answered"
+
+- A question that only needed words was listed as "Outcome unknown". It now reads "Answered" in all eight languages, without the "check what changed" hint. The server sends this as an extra field (`answered`), so apps installed earlier keep working and keep the old text. Needs the new server and a new app.
+- Quick browser commands ("scroll down") are recorded as a PC task, so they are never listed as an answer. A request that never ran, or an approved note whose record was lost, is not listed as answered or completed either.
+
 ## 2026-12-26 — Large windows
 
 - In a window at least 900 wide and 571 high, the sign-in, first-start and home screens show the picture as a full panel beside the content. Before, it was a strip that ended in mid-air above an empty half screen. Settings cards stand in two columns, and Help and Activity are wider. The small window is unchanged.

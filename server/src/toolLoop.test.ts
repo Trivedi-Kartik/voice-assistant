@@ -55,6 +55,13 @@ beforeEach(() => {
   vi.mocked(runLlmStep).mockReset(); // Discard queued replies after an intentional early exit.
 });
 
+it("a tool call written as text on every try is not a finished turn: nothing ran", async () => {
+  vi.mocked(runLlmStep).mockResolvedValue(llmText("<function=web_search>"));
+  const deps = makeDeps({ history: [{ role: "system", content: "s" }, { role: "user", content: "find me a kettle" }] });
+  expect(await runToolLoop(deps)).toEqual({ outcome: "failed" });
+  expect(deps.sent).toHaveLength(1); // the user is still told
+});
+
 describe("V4 hosted note approval without a tool", () => {
   const phantom = "Add that text to the end of notes.txt? Say yes to confirm.";
   const standalone = "In Notes.txt on my desktop, add eggs.";
@@ -237,6 +244,7 @@ describe("routing of plain browser commands", () => {
     expect(runLlmStep).not.toHaveBeenCalled();
     expect(deps.sent).toContainEqual({ type: "assistant_text", text: "Pressed Page Down in your Chrome window." });
     expect(result.outcome).toBe("completed");
+    expect(deps.recordedSteps[0]).toMatchObject({ kind: "server_tool", toolName: "pc_task", result: { ok: true } }); // Activity must not call this an answer
   });
 
   it("a script that could not press the keys is spoken as the failure it is (no claim of success)", async () => {
@@ -244,6 +252,7 @@ describe("routing of plain browser commands", () => {
     const deps = makeDeps({ capabilities: ["pc_agent"], history: withUser("Scroll down."), runScript });
     await runToolLoop(deps);
     expect(deps.sent).toContainEqual({ type: "assistant_text", text: "The keyboard is in another window, not Google Chrome." });
+    expect(deps.recordedSteps[0]).toMatchObject({ kind: "server_tool", toolName: "pc_task", result: { ok: false } });
   });
 
   it("does not dispatch a browser script if the voice turn is already cancelled", async () => {

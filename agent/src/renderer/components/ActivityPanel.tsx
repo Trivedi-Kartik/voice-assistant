@@ -46,11 +46,11 @@ export function ActivityPanel({ onClose }: { onClose: () => void }) {
         {state.status === "loaded" && (state.items.length === 0
           ? <p role="status">{t.empty}</p>
           : <>
-            {state.items.some(item => item.outcome !== "completed") && <p className="hint">{t.recovery}</p>}
+            {state.items.some(item => item.outcome !== "completed" && !item.answered) && <p className="hint">{t.recovery}</p>}
             <ol className="activity-list">
               {state.items.map(item => <li key={item.id} className="settings-card">
                 <div className="activity-heading">
-                  <h3 className="settings-card-title">{t[item.outcome]}</h3>
+                  <h3 className="settings-card-title">{item.answered ? t.answered : t[item.outcome]}</h3>
                   <time dateTime={item.startedAt}>{dateFormat.format(new Date(item.startedAt))}</time>
                 </div>
                 {item.actions.length > 0 && <ul className="activity-actions">

@@ -60,15 +60,17 @@ async function main() {
   await task(alice, "cancelled", 4, []);
   await task(alice, "completed", 5, [call("pc_task", true)]);
   await task(alice, "completed", 6, [call("set_reminder", true), { kind: "assistant_text", toolName: null, resultOk: null }]);
+  await task(alice, "completed", 8, [{ kind: "assistant_text", toolName: null, resultOk: true }]);
   await task(bob, "completed", 7, [call("open_url", true)]);
   for (let i = 0; i < 25; i++) await task(bob, "completed", 20 + i, [call("open_app", true)]);
 
   const a = await listActivity(alice.user.id);
-  assert.deepEqual(a.map(x => x.outcome), ["completed", "unknown", "stopped", "blocked", "partial", "completed"]);
-  assert.equal(a.length, 6, "alice sees only her own six tasks");
-  assert.deepEqual(a[1].actions, [{ name: "pc_task", ok: null }], "wrapper success is not proof");
-  assert.deepEqual(a[3].actions, [], "confirmation gate rows are not actions");
-  assert.deepEqual(a[0].actions, [{ name: "set_reminder", ok: true }], "assistant_text rows are not actions");
+  assert.deepEqual(a.map(x => x.outcome), ["unknown", "completed", "unknown", "stopped", "blocked", "partial", "completed"]);
+  assert.deepEqual(a.map(x => x.answered), [true, false, false, false, false, false, false], "only the plain answer is answered");
+  assert.equal(a.length, 7, "alice sees only her own seven tasks");
+  assert.deepEqual(a[2].actions, [{ name: "pc_task", ok: null }], "wrapper success is not proof");
+  assert.deepEqual(a[4].actions, [], "confirmation gate rows are not actions");
+  assert.deepEqual(a[1].actions, [{ name: "set_reminder", ok: true }], "assistant_text rows are not actions");
   assert.equal(JSON.stringify(a).includes("PRIVATE"), false, "no transcript or message text");
   assert.equal(JSON.stringify(a).includes(bob.user.id), false, "no other tenant ids");
 

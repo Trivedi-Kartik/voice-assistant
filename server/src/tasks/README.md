@@ -24,7 +24,7 @@
 - `goal` is just the transcript, best effort; do not rely on it.
 - Tasks here map 1:1 to turns. A separate PC-agent task id (`pc_task`, `agent_status.taskId`) is not this table's id (unverified that they are fully unrelated; the runner creates its own uuid).
 
-- **Activity is a reader, not a recorder.** It trusts nothing it cannot verify: a recorded success is labelled "reported", wrapper tasks carry no result, a turn of only failures is `unknown`, and `where: { userId }` must stay (mutation-checked against a real database).
+- **Activity is a reader, not a recorder.** It trusts nothing it cannot verify: a recorded success is labelled "reported", wrapper tasks carry no result, a turn of only failures is `unknown`, a completed turn with no action is `unknown` plus `answered: true` (a new outcome value would break the list in installed apps), and `where: { userId }` must stay (mutation-checked against a real database).
 
 ## When you change X, also change Y
 

@@ -65,6 +65,16 @@ test("Activity handles loading, errors, retry, mixed results and session changes
       window.resolveActivity(rows);
     }, rows);
     await dialog.waitFor({ state: "hidden" });
+    // A plain answer says so, and does not ask the user to check what changed.
+    await trigger.click();
+    await dialog.getByText("Loading activity…").waitFor();
+    await page.evaluate(() => window.resolveActivity([{id: "a", startedAt: "2026-12-20T08:00:00.000Z", outcome: "unknown",
+      answered: true, truncated: false, actions: []}]));
+    await dialog.getByText("Answered", { exact: true }).waitFor();
+    assert.equal(await dialog.getByText("Outcome unknown").count(), 0);
+    assert.equal(await dialog.getByText(/Check what changed/).count(), 0);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     await trigger.click();
     await dialog.getByText("Loading activity…").waitFor();
     await page.evaluate(() => window.resolveActivity([]));
