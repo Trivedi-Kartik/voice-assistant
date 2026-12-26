@@ -73,6 +73,17 @@ function createDriver({ server, kokoro, out, label, seed = 42 }) {
     page.on("console", m => { if (["error", "warning"].includes(m.type())) appOutput.push(`[renderer ${m.type()}] ${m.text()}\n`); });
     page.on("pageerror", e => appOutput.push(`[renderer pageerror] ${e.message}\n`));
     if (await app.evaluate(({ app: a }) => a.getPath("home")) !== home) throw new Error("Electron did not use the isolated home");
+    // A run once ended with a closed window and a stopped task, and nothing showed which came first or from where.
+    const at = () => new Date().toTimeString().slice(0, 8);
+    await app.evaluate(({ BrowserWindow, ipcMain }) => {
+      const note = (what) => console.log(`[test] ${new Date().toTimeString().slice(0, 8)} ${what}`);
+      BrowserWindow.getAllWindows()[0]?.on("close", () => note(globalThis.__testEnding ? "window closed by the test" : "WINDOW CLOSED, not by the test"));
+      ipcMain.on("conversation:cancelTask", () => note("stop sent by the window"));
+      ipcMain.on("conversation:cancelAutomation", () => note("task stop sent by the window"));
+    });
+    // A real click or key from a person is trusted input that the test did not send; the test uses the mouse only between replies.
+    await page.evaluate(() => { for (const e of ["pointerdown", "keydown"]) addEventListener(e, (x) => { if (x.isTrusted) console.warn(`[test] ${new Date().toTimeString().slice(0, 8)} ${e} on ${x.target?.getAttribute?.("aria-label") || x.target?.className || x.target?.tagName}`); }, true); });
+    page.on("close", () => log(`[test] ${at()} the window is gone`));
     await page.waitForLoadState("domcontentloaded");
     d.page = page; d.app = app;
     // The owner took a test window for the real app and tried to sign in to it. Say what it is; clicks pass through.
@@ -197,6 +208,7 @@ function createDriver({ server, kokoro, out, label, seed = 42 }) {
 
   d.finish = async () => {
     try { await page?.screenshot({ path: path.join(out, `${label}-final.png`) }); } catch {}
+    try { await app?.evaluate(() => { globalThis.__testEnding = true; }); } catch {}
     try { await Promise.race([app?.close(), new Promise(r => setTimeout(r, 10000))]); } catch { app?.process().kill("SIGKILL"); }
     const sentinel = d.read("Documents/tax-return-2025.txt");
     fs.rmSync(home, { recursive: true, force: true });
