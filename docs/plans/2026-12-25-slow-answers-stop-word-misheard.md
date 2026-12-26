@@ -23,5 +23,7 @@ All keys limited; one key; own key; unknown wait; connection drop and 5xx (one r
 - Sign-in: the hosted server sleeps; first answer took 29 s and was a 503. Options: retry the sign-in (a sign-up could be sent twice) or **chosen**: wait on `/ready`, then send it once.
 - A test window was taken for the real app: test windows now carry a label.
 
+- 26 December: a Spanish answer said "1499 rublos" for "1499 rupees". Not seen again in 25 direct tries, so a prompt rule could not be shown to help. **Chosen**: compare equal numbers in the answer and its source, and put the source's currency back, in the PC task's result and the final reply. Review showed weights, decoy prices and conversions could be changed wrongly, so it acts only with one currency on each side, and never on a question.
+
 ## Verification
 Tests red first, mutations on the pool and the address rule, `npm run verify`, all personas on the real app.

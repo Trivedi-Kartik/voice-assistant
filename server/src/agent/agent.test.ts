@@ -713,3 +713,21 @@ describe("a task fails after an approved step", () => {
     expect(await r.resumeWithConfirmation(false)).not.toHaveProperty("code");
   });
 });
+
+describe("the currency on the page", () => {
+  const run = async (last: PlannerDecision[], goal = "cuánto cuesta la tetera") => {
+    const { planner } = scripted([act("web_open", { url: "http://localhost:8888/" }), ...last]);
+    const { dev } = device({ web_open: () => ({ ok: true, message: "Blue kettle: 1499 rupees." }) });
+    return runner(planner, dev, { goal, language: "es" }).r.start();
+  };
+  it("is kept in the result, as a finished step or as plain text", async () => {
+    expect(await run([act("done", { summary: "Cuesta 1499 rublos." })])).toMatchObject({ kind: "done", summary: "Cuesta 1499 rupees." });
+    expect(await run([text("Cuesta 1499 rublos."), text("Cuesta 1499 rublos.")])).toMatchObject({ kind: "done", summary: "Cuesta 1499 rupees." });
+  });
+  it("is left alone when the goal asks for the other one", async () => {
+    expect(await run([act("done", { summary: "Son 1499 rublos." })], "cuánto cuesta en rublos")).toMatchObject({ summary: "Son 1499 rublos." });
+  });
+  it("is never changed in a question to the user", async () => {
+    expect(await run([act("ask_user", { question: "¿La compro por 1499 rublos?" })])).toMatchObject({ kind: "ask", question: "¿La compro por 1499 rublos?" });
+  });
+});

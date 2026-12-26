@@ -4,6 +4,11 @@ All notable changes to this project are logged here, most recent first.
 This file is updated every time we add or change something — treat it as the
 source of truth for "what actually exists right now" vs. the Roadmap's "what's next."
 
+## 2026-12-26 — A price keeps its currency
+
+- An answer that repeats a number from a page or a tool with another currency ("1499 rublos" for "1499 rupees") gets the page's own currency back (`server/src/agent/currency.ts`). Converted prices and a currency the user asked for are left alone. It acts only with one currency in the source and one in the answer, and never on a question.
+- **Sign-in:** a server that answered while waking up is no longer reported as unreachable when the last short try runs out of time.
+
 ## 2026-12-25 — Steadier voice, faster answers, misheard words
 
 - **Voice:** a sentence interrupted by a crash is spoken after the restart; a stuck sentence no longer blocks the next ones; a slow computer gets 40 s instead of 20 s per sentence; a failed voice download is tried again without restarting the app; crashes long apart no longer add up to a silent app.

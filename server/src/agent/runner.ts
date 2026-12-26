@@ -3,6 +3,7 @@ import { v4 as uuid } from "uuid";
 import type { ChatMessage } from "../llm.js";
 import { AGENT_ACTION_NAMES, VISION_CLICK_ENABLED } from "./actions.js";
 import { classifyAction } from "./safety.js";
+import { keepCurrency } from "./currency.js";
 import { confirmPrompt } from "./confirmPrompts.js";
 import { madeUpPath, withTabWords } from "./tabWords.js";
 import { writePreviewPrompt } from "./writePreviewPrompts.js";
@@ -213,6 +214,11 @@ export class AgentRunner {
   private verifiedWrites: string[] = []; // V4c-1: paths whose write the device verified byte for byte
 
   private end(outcome: AgentOutcome): AgentOutcome {
+    if (outcome.kind === "done") {
+      const seen = this.messages.flatMap((m) => (m.role === "tool" ? [m.content ?? ""] : []));
+      const answers = seen.filter((m) => m.includes('"userAnswer"'));
+      outcome = { ...outcome, summary: keepCurrency(outcome.summary, seen, [this.goal, ...answers].join(" ")) };
+    }
     // Real bug: after an approved order, a failure sounded like nothing had happened. With a code, the session speaks this
     // itself, so it does not depend on the model being available.
     if (outcome.kind === "failed" && this.mayHaveDone && (!outcome.code || outcome.code === "browser_closed")) {

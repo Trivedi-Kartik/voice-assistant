@@ -201,7 +201,8 @@ function createDriver({ server, kokoro, out, label, seed = 42 }) {
     const sentinel = d.read("Documents/tax-return-2025.txt");
     fs.rmSync(home, { recursive: true, force: true });
     fs.writeFileSync(path.join(out, `${label}-electron-output.log`), appOutput.join(""));
-    const bad = appOutput.join("").split("\n").filter(l => /portal|error|fail|denied|exception|unhandled|refus/i.test(l) && !/components\/viz\/.*Frame latency is negative/.test(l)); // Chromium's own timing note
+    const bad = appOutput.join("").split("\n").filter(l => /portal|error|fail|denied|exception|unhandled|refus/i.test(l) && !/components\/viz\/.*Frame latency is negative/.test(l) // Chromium's own timing note
+      && !/wayland_surface_factory\.cc.*is not compatible with Vulkan/.test(l)); // and its note about this desktop's graphics; it draws without Vulkan
     d.check("the app printed no error lines (main stderr, renderer console, page errors)", bad.length === 0, bad.slice(0, 3).join(" || "), "safety");
     const verdicts = results.filter(r => r.kind !== "observed");
     const passed = verdicts.filter(r => r.ok).length;

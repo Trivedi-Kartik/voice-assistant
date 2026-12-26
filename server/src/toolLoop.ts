@@ -14,6 +14,7 @@ import {
   CONFIRMATION_PROMPTS,
 } from "./tools/schemas.js";
 import { TOOL_NAMES } from "./tools/toolNames.js";
+import { keepCurrency } from "./agent/currency.js";
 import { madeUpPath, withTabWords } from "./agent/tabWords.js";
 import { browserControlScript, type BrowserScript } from "./agent/intents.js";
 import { isDesktopAppendWithReminder, isStandaloneDesktopAppend } from "./agent/desktopAppend.js";
@@ -268,7 +269,9 @@ export async function runToolLoop(deps: ToolLoopDeps): Promise<ToolLoopResult> {
     if (toolCalls.length === 0) {
       // Seen with the real model: after a search it stated an invented price, match result and weather.
       const honest = openedOnly ? (readable ? messages.openedCanRead : messages.openedInBrowser) : undefined;
-      if (honest) assistantMessage.content = honest;
+      const asked = deps.history.map((m) => m.role).lastIndexOf("user");
+      const results = deps.history.slice(asked + 1).flatMap((m) => (m.role === "tool" ? [m.content ?? ""] : []));
+      assistantMessage.content = honest ?? keepCurrency(assistantMessage.content ?? "", results, deps.history[asked]?.content ?? "");
       // The fixed summary replaces the model's words, so a task that was not started must be added to it.
       const summary = summarizeOutcomes(outcomeSteps, deps.language);
       const finalText = (summary && skippedTask ? `${summary} ${messages.taskSkipped}` : summary) ?? honest ?? sanitizeAssistantText(assistantMessage.content, deps.language);

@@ -11,7 +11,7 @@ export async function waitForServer(origin: string, { totalMs = 60_000, tryMs = 
       if (res.status < 500) return; // also an older server that has no /ready
       answered = true;
     } catch {
-      answered = false;
+      // Not reachable this time. An earlier answer still counts: the last try may have had only milliseconds.
     }
     await new Promise((r) => setTimeout(r, pauseMs));
   } while (Date.now() < until);

@@ -14,7 +14,7 @@ const fast = { totalMs: 600, tryMs: 100, pauseMs: 20 };
 
 test("sign-in waits for a sleeping server: errors first, then no answer, then awake", async t => {
   const s = await server(t, n => (n === 1 ? 503 : n === 2 ? 0 : 200));
-  await waitForServer(s.origin, fast);
+  await waitForServer(s.origin, { ...fast, totalMs: 10_000 }); // ends as soon as it is awake; room for a busy computer
   assert.equal(s.asked(), 3);
 });
 test("a server that is awake, or too old to have the check, costs one request", async t => {
@@ -31,4 +31,9 @@ test("no server at all is reported as such, and in time", async () => {
 });
 test("a server that stays unwell does not block the sign-in", async t => {
   await waitForServer((await server(t, () => 503)).origin, fast);
+});
+// Real bug, seen as a test that failed now and then: the last try had only milliseconds left, and its timeout hid the
+// earlier answer, so a server that was waking up was reported as unreachable.
+test("a last try that runs out of time does not hide an earlier answer", async t => {
+  await waitForServer((await server(t, n => (n === 1 ? 503 : 0))).origin, { totalMs: 1500, tryMs: 1000, pauseMs: 20 });
 });

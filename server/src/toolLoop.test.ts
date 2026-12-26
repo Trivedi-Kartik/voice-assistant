@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ServerMessage, ToolResult } from "./protocol.js";
 import type { TaskStepKind } from "./tasks/taskStore.js";
 import type { ToolLoopDeps } from "./toolLoop.js";
+import type { ChatMessage } from "./llm.js";
 
 // Only the two real I/O boundaries this module touches — everything else
 // (tools/schemas.ts's CONFIRMATION_PROMPTS/SERVER_TOOL_NAMES,
@@ -750,5 +751,23 @@ describe("the model fails after something was done", () => {
     deps.history.push({ role: "assistant", content: "", tool_calls: [{ id: "y", type: "function", function: { name: "pc_task", arguments: "{}" } }] }, { role: "tool", tool_call_id: "y", content: JSON.stringify({ ok: false, message: "not ordered" }) });
     await runToolLoop(deps);
     expect(vi.mocked(deps.speakAndEndTurn).mock.calls[0][0]).toMatch(/^Some of that is done/);
+  });
+});
+
+describe("the currency of a tool result", () => {
+  const say = async (reply: string, earlier: ChatMessage[] = []) => {
+    const deps = makeDeps({ language: "es", history: [{ role: "system", content: "s" }, ...earlier, { role: "user", content: "¿Cuánto cuesta?" },
+      { role: "assistant", content: "", tool_calls: [{ id: "x", type: "function", function: { name: "pc_task", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "x", content: JSON.stringify({ ok: true, message: "It costs 1499 rupees." }) }] });
+    vi.mocked(runLlmStep).mockResolvedValueOnce(llmText(reply));
+    await runToolLoop(deps);
+    return { shown: deps.sent.at(-1), kept: deps.history.at(-1)?.content };
+  };
+  it("is kept in the reply and in what the model remembers", async () => {
+    expect(await say("Cuesta 1499 rublos.")).toMatchObject({ shown: { text: "Cuesta 1499 rupees." }, kept: "Cuesta 1499 rupees." });
+  });
+  it("is not taken from an earlier request", async () => {
+    const earlier: ChatMessage[] = [{ role: "user", content: "a" }, { role: "tool", tool_call_id: "o", content: "5 dollars" }];
+    expect(await say("Son 5 euros.", earlier)).toMatchObject({ shown: { text: "Son 5 euros." } });
   });
 });

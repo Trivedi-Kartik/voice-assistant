@@ -22,6 +22,7 @@ A failed `web_*` result with `data.code: browser_closed` ends the task. Initial 
 | `runner.ts` | `AgentRunner`: the loop. `AGENT_LIMITS` (40 steps, 10 min, 4 consecutive failures, keep last 14 steps, observation 6000 chars). Pauses for ask/confirm across voice turns, resumes with the answer, supports cancel. Per-task screen consent; outbound web actions need a yes once private data was read |
 | `safety.ts` | `classifyAction()` returns allow / confirm(prompt) / block. Never trusts model-reported risk. `isRiskyShortcut()` |
 | `confirmPrompts.ts` | Deterministic spoken confirmation text per kind and language |
+| `currency.ts` | `keepCurrency(reply, sources, userWords)`: when an answer repeats a number from its source with another currency, the source's currency is put back, only when source and answer each use one currency and every mention of the number is a price. Used for the task's result (`runner.ts`), never for questions, and the final reply (`toolLoop.ts`) |
 | `writePreviewPrompts.ts` | V4b: spoken create/append approval in all 8 languages (target, size, capped excerpt). `safeExcerpt()` flattens to one line, strips control/bidi characters and quote marks, caps at 160 characters; an excerpt matching `SECRET_HINT` is withheld. The excerpt is untrusted text: never executed, not kept in runner state, not sent to the planner |
 | `wsDevice.ts` | `WsAgentDevice`: `AgentDevice` over the session WebSocket (`agent_request` / `agent_response`), zod-validates responses, timeouts observe 15 s / act 90 s / verify 15 s, `abort()` on disconnect or cancel |
 
