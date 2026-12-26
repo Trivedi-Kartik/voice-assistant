@@ -272,3 +272,36 @@ dialog:is(.settings-panel,.help-panel) {
   body .auth-card .subtitle { margin-bottom: 12px; }
   body .auth-card .tabs { margin-bottom: 14px; }
 }
+
+/* Large windows: the picture becomes a full panel beside the content instead of a strip that ends in mid-air. Below this
+   size, and in low windows, everything stays as designed for the small window. */
+.consent-screen .landscape { display: none; }
+@media (min-width: 900px) and (min-height: 571px) {
+  .landscape-edge { display: none; }
+  body :is(.login-screen,.consent-screen) {
+    display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; padding: 0;
+  }
+  :is(.login-screen,.consent-screen) .landscape {
+    display: block; position: sticky; top: 0; width: 100%; max-width: none; height: 100dvh; mask-image: none; clip-path: none;
+  }
+  body .login-screen > .auth-card { width: min(80%,400px); margin: auto; padding: 32px 0; }
+  body .consent-screen > .glass { width: min(82%,520px); padding: 32px 0; }
+
+  .voice-home:not(.has-turns) {
+    display: grid; grid-template: 1fr auto auto 1fr / 1fr 1fr; justify-items: center; column-gap: 0;
+  }
+  .voice-home:not(.has-turns) > .landscape {
+    grid-area: 1 / 1 / -1 / 2; position: sticky; top: 0; align-self: stretch; width: calc(100% - 24px); max-width: none;
+    height: auto; min-height: 0; max-height: calc(100dvh - 110px); margin: 6px 0 24px 24px; border-radius: 24px; mask-image: none;
+  }
+  .voice-home:not(.has-turns) > .voice-controls { grid-area: 2 / 2; }
+  .voice-home:not(.has-turns) > .voice-ideas { grid-area: 3 / 2; padding-top: 44px; }
+  .voice-home:not(.has-turns) .mic-button { margin-top: 0; width: 104px; height: 104px; }
+
+  .workspace :is(.settings-panel,.help-panel):not(.activity-panel) > * { width: min(100%,1080px); }
+  .workspace .activity-panel > * { width: min(100%,720px); }
+  .workspace .settings-panel > .panel-scroll { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; align-content: start; }
+  .workspace .settings-panel > .panel-scroll > .settings-card { margin: 0; }
+  .workspace .settings-panel > .panel-scroll > .link-button { grid-column: 1 / -1; justify-self: center; }
+  .workspace :is(.settings-panel,.help-panel) > .link-button:last-child { width: min(100%,400px); }
+}

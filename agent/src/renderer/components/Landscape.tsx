@@ -25,6 +25,6 @@ export function Landscape() {
       })}
       <path d="M0 119Q240 202 480 119V190H0Z"/>
     </g>
-    <path fill="var(--paper, #faf9f5)" d="M0 155Q240 207 480 155V190H0Z"/>
+    <path className="landscape-edge" fill="var(--paper, #faf9f5)" d="M0 155Q240 207 480 155V190H0Z"/>
   </svg>;
 }
